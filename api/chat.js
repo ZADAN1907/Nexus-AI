@@ -32,7 +32,7 @@ export default async function handler(req, res) {
   const ALLOWED_MODELS = new Set([
     'openai/gpt-oss-120b',
     'openai/gpt-oss-20b',
-    'qwen/qwen3.6-27b'
+    'qwen/qwen3.8-27b'
   ]);
   const safeModel = ALLOWED_MODELS.has(model) ? model : 'openai/gpt-oss-120b';
 
