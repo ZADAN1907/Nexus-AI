@@ -181,7 +181,7 @@
     // Requests are serialised; each lane remembers when it may be used again.
     // Finished images are cached in the Cache API so reloading a chat is free.
     const lane = { direct: 0, proxy: 0 };
-    const laneOff = { direct: false, proxy: false };
+    const laneOff = { direct: false, proxy: false }; const laneFails = { direct: 0, proxy: 0 };
     let proxyUnlimited = false;
     let imageQueue = Promise.resolve();
     const CACHE_NAME = 'nexus-images-v1';
@@ -197,7 +197,7 @@
                 try { const j = await r.json(); const m = /retry after (\d+)\s*s/i.exec((j && j.error && (j.error.message || j.error)) || ''); if (m) wait = Math.max(wait || 0, +m[1]); } catch (e) {}
                 return { retryAfter: Math.max(2, isFinite(wait) ? wait : 20) };
             }
-            if (!r.ok) return { fatal: r.status === 404 || r.status >= 500, error: 'HTTP ' + r.status };
+            if (!r.ok) return { fatal: r.status === 404 || r.status === 400, error: 'HTTP ' + r.status };
             if (r.headers.get('x-nexus-unlimited') === '1') proxyUnlimited = true;
             const b = await r.blob();
             if (!/^image\//.test(b.type) || b.size < 1500) return { error: 'not an image' };
@@ -209,6 +209,8 @@
         const key = cacheKey(prompt, w, h, seed);
         const cached = await cacheGet(key);
         if (cached) return cached;
+        // Give lanes another chance on a new request if earlier errors switched them all off.
+        if (laneOff.direct && laneOff.proxy) { laneOff.direct = laneOff.proxy = false; laneFails.direct = laneFails.proxy = 0; }
         const deadline = Date.now() + 180000;
         let lastErr = 'image generation failed';
         while (Date.now() < deadline) {
@@ -222,13 +224,17 @@
             }
             const res = await attempt(l === 'direct' ? imageUrl(prompt, w, h, seed) : proxyImageUrl(prompt, w, h, seed));
             if (res.blob) {
+                laneFails[l] = 0;
                 if (l === 'direct') lane.direct = Date.now() + 46000;
                 cachePut(key, res.blob);
                 return res.blob;
             }
             if (res.retryAfter) { lane[l] = Date.now() + res.retryAfter * 1000; continue; }
             lastErr = res.error;
-            if (res.fatal) laneOff[l] = true; else lane[l] = Date.now() + 5000;
+            laneFails[l] = (laneFails[l] || 0) + 1;
+            // Temporary upstream errors (5xx, busy) are retried with backoff; a lane is only dropped after repeated failures.
+            if (res.fatal || laneFails[l] >= 4) laneOff[l] = true;
+            else lane[l] = Date.now() + 4000 * laneFails[l];
         }
         throw new Error(lastErr);
     }
