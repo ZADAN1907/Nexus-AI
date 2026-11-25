@@ -14,10 +14,11 @@
     const HISTORY_CHAR_BUDGET = 40000;
     const GUEST_MSG_LIMIT = 20;
     const DEFAULT_MODEL = 'openai/gpt-oss-120b';
-    const FALLBACK_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.6-27b'];
+    const FALLBACK_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
     const MODEL_LABELS = {
         'openai/gpt-oss-120b': 'GPT-OSS 120B — Powerful',
         'openai/gpt-oss-20b': 'GPT-OSS 20B — Fastest',
+        'qwen/qwen3.8-27b': 'Qwen 3.8 27B — Balanced',
         'qwen/qwen3.6-27b': 'Qwen 3.6 27B — Balanced',
         'qwen/qwen3-32b': 'Qwen3 32B',
         'moonshotai/kimi-k2-instruct-0905': 'Kimi K2',
@@ -130,6 +131,12 @@
     }
 
     // ------------------------------------------------------ system prompt
+    const REGION_CURRENCY = { TR: 'TRY', US: 'USD', GB: 'GBP', DE: 'EUR', FR: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR', AT: 'EUR', PT: 'EUR', FI: 'EUR', IE: 'EUR', BE: 'EUR', GR: 'EUR', JP: 'JPY', CN: 'CNY', RU: 'RUB', IN: 'INR', KR: 'KRW', BR: 'BRL', AZ: 'AZN', SA: 'SAR', AE: 'AED', CH: 'CHF', CA: 'CAD', AU: 'AUD', MX: 'MXN', PL: 'PLN', UA: 'UAH', EG: 'EGP' };
+    const LANG_CURRENCY = { tr: 'TRY', de: 'EUR', fr: 'EUR', es: 'EUR', it: 'EUR', pt: 'EUR', ru: 'RUB', ja: 'JPY', zh: 'CNY', ko: 'KRW', ar: 'SAR', az: 'AZN' };
+    function localCurrency() {
+        const region = (String(LANG.tag).split('-')[1] || '').toUpperCase();
+        return REGION_CURRENCY[region] || LANG_CURRENCY[LANG.base] || 'USD';
+    }
     function systemPrompt() {
         const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
         return `You are Nexus AI, an advanced, friendly AI assistant built for accuracy, clear reasoning and real productivity. Today is ${today}.
@@ -169,15 +176,15 @@ When the user asks for a presentation/slides, a Word or PDF document (report, es
 {"type":"pptx","title":"…","subtitle":"…","theme":"ocean","slides":[…]}
 \`\`\`
 Spec — all visible text in the user's language:
-- Common keys: "type": "pptx" | "docx" | "pdf" | "xlsx"; "title"; "subtitle"; "author" (optional); "theme": midnight | ocean | sunset | forest | royal | minimal | coral | slate (choose what suits the topic).
+- Common keys: "type": "pptx" | "docx" | "pdf" | "xlsx"; "title" (always); "subtitle"; "author" (only if the user gives a name — never invent one); "theme": midnight | ocean | sunset | forest | royal | minimal | coral | slate (choose what suits the topic).
 - pptx → "slides": 8-14 slides unless the user specifies. First slide layout "title", last slide "closing". Every slide: {"layout","title","notes":"speaker notes"} plus, per layout:
   title / closing: subtitle, image? | section: subtitle | bullets: bullets (3-6 concise items; "Term: explanation" style is good), image? |
   two-column: left {heading, bullets}, right {heading, bullets} | stats: stats [{value, label, description}] (2-4) |
   chart: chart {type: bar|line|pie|doughnut, labels [...], series [{name, values [numbers]}]}, bullets? |
   table: table {headers [...], rows [[...]]} | timeline: steps [{label, title, text}] (3-6) | quote: quote, author | image: image, caption.
-  "image" values are English image prompts — use them on 2-4 slides. Vary the layouts and use realistic data for charts and stats.
-- docx / pdf → "summary" (short abstract) and "sections": [{"heading","level":1|2,"paragraphs":[…],"bullets":[…],"numbered":[…],"table":{"headers":[…],"rows":[[…]],"caption":"…"},"quote":"…","callout":"…","image":"English prompt","caption":"…"}] — rich, complete, well-structured real content (6-12 sections for reports, fitting structure for letters/CVs). Inline **bold** is allowed.
-- xlsx → "currency": ISO code (e.g. "TRY", "USD", "EUR") and "sheets": [{"name","title","description","columns":[{"header","type": text|number|currency|percent|date,"formula"?: "=C{r}-D{r}"}],"rows":[[…]],"totals":true|false}]. Numbers must be plain JSON numbers (no units or thousand separators), percents as fractions (0.25), dates "YYYY-MM-DD". In a column formula {r} is the current row; columns are A, B, C… in order. Give 10-30 realistic sample rows when the user provides no data.
+  "image" values are English image prompts — use them on 2-3 slides (the free image service is rate limited). Vary the layouts and use realistic data for charts and stats.
+- docx / pdf → "summary" (short abstract) and "sections": [{"heading","level":1|2,"paragraphs":[…],"bullets":[…],"numbered":[…],"table":{"headers":[…],"rows":[[…]],"caption":"…"},"quote":"…","callout":"…","image":"English prompt (max 2 sections)","caption":"…"}] — rich, complete, well-structured real content: reports/articles need 7-12 sections with 2-4 well-developed paragraphs each plus lists/tables where useful; letters, petitions and CVs use their proper structure. Inline **bold** is allowed.
+- xlsx → "currency": ISO code — use ${localCurrency()} unless the user implies another — and "sheets": [{"name","title","description","columns":[{"header","type": text|number|currency|percent|date,"formula"?: "=C{r}-D{r}"}],"rows":[[…]],"totals":true|false}]. Numbers must be plain JSON numbers (no units or thousand separators), percents as fractions (0.25), dates "YYYY-MM-DD". In a column formula {r} is the current row; columns are A, B, C… in order. Give 10-30 realistic sample rows when the user provides no data.
 - To change a file you created earlier, output the complete updated block again.`;
     }
     const MODE_NOTE = {
@@ -550,33 +557,37 @@ Spec — all visible text in the user's language:
         const cells = seeds.map((seed, k) => {
             const cell = document.createElement('div'); cell.className = 'gen-img';
             cell.style.aspectRatio = `${w} / ${h}`;
-            cell.innerHTML = `<div class="skeleton"><div class="spinner"></div><span>${esc(t('imgGenerating'))}</span></div><img alt="${esc(prompt.slice(0, 120))}" referrerpolicy="no-referrer">
+            cell.innerHTML = `<div class="skeleton"><div class="spinner"></div><span>${esc(t('imgGenerating'))}</span></div><img alt="${esc(prompt.slice(0, 120))}">
                 <div class="img-tools"><button class="img-tool" data-act="dl" title="${esc(t('download'))}">${icon('download')}</button><button class="img-tool" data-act="open" title="${esc(t('openFull'))}">${icon('external')}</button><button class="img-tool" data-act="regen" title="${esc(t('regenerate'))}">${icon('refresh')}</button></div>`;
             const img = cell.querySelector('img');
-            const state = { seed, stage: 0 };
-            const urls = () => [C.imageUrl(prompt, w, h, state.seed), C.proxyImageUrl(prompt, w, h, state.seed), C.imageUrl(prompt, w, h, state.seed, 'turbo')];
-            const start = () => { cell.classList.remove('done', 'failed'); cell.querySelector('.skeleton span').textContent = t('imgGenerating'); img.classList.remove('loaded'); state.stage = 0; img.src = urls()[0]; };
-            img.onload = () => { img.classList.add('loaded'); cell.classList.add('done'); cell.style.aspectRatio = ''; cell.dispatchEvent(new Event('imgdone')); };
-            img.onerror = () => {
-                state.stage++;
-                const u = urls();
-                if (state.stage < u.length) setTimeout(() => { img.src = u[state.stage]; }, state.stage === 1 ? 300 : 2500);
-                else { cell.classList.add('failed'); cell.querySelector('.skeleton span').textContent = t('imgFailed'); cell.dispatchEvent(new Event('imgdone')); }
+            const label = cell.querySelector('.skeleton span');
+            const state = { seed, blob: null, url: null };
+            const start = async () => {
+                const mySeed = state.seed;
+                cell.classList.remove('done', 'failed'); img.classList.remove('loaded'); label.textContent = t('imgGenerating');
+                try {
+                    const blob = await C.generateImage(prompt, w, h, mySeed, left => { if (state.seed === mySeed) label.textContent = t('imgGenerating') + ' ' + left + 's'; });
+                    if (state.seed !== mySeed) return;
+                    if (state.url) URL.revokeObjectURL(state.url);
+                    state.blob = blob; state.url = URL.createObjectURL(blob); img.src = state.url;
+                } catch (e) {
+                    if (state.seed !== mySeed) return;
+                    cell.classList.add('failed'); label.textContent = t('imgFailed');
+                }
             };
-            cell.querySelector('[data-act="open"]').onclick = () => window.open(img.currentSrc || urls()[0], '_blank', 'noopener');
-            cell.querySelector('[data-act="dl"]').onclick = async () => {
-                const name = 'nexus-ai-' + prompt.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/-+$/, '') + '-' + state.seed + '.jpg';
-                try { C.download(await C.fetchBlob(img.currentSrc || urls()[0], 60000), name); }
-                catch (e) { try { C.download(await C.fetchBlob(C.proxyImageUrl(prompt, w, h, state.seed), 60000), name); } catch (_) { window.open(img.currentSrc || urls()[0], '_blank', 'noopener'); } }
+            img.onload = () => { img.classList.add('loaded'); cell.classList.add('done'); cell.style.aspectRatio = ''; };
+            cell.querySelector('[data-act="open"]').onclick = () => { if (state.url) window.open(state.url, '_blank', 'noopener'); };
+            cell.querySelector('[data-act="dl"]').onclick = () => {
+                if (!state.blob) return;
+                const ext = /png/.test(state.blob.type) ? 'png' : 'jpg';
+                C.download(state.blob, 'nexus-ai-' + prompt.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/-+$/, '') + '-' + state.seed + '.' + ext);
             };
             cell.querySelector('[data-act="regen"]').onclick = () => { state.seed = C.randSeed(); seeds[k] = state.seed; persist(); start(); };
             cell._start = start;
             return cell;
         });
         cells.forEach(c => grid.appendChild(c));
-        // load sequentially (the free endpoint is rate limited per client)
-        cells.forEach((c, k) => { if (k < cells.length - 1) c.addEventListener('imgdone', () => cells[k + 1]._start(), { once: true }); });
-        requestAnimationFrame(() => cells[0]._start());
+        cells.forEach(c => c._start()); // generation is queued inside NexusCreate (free tier is rate limited)
         wrap.appendChild(grid);
         const cap = document.createElement('div'); cap.className = 'img-caption'; cap.textContent = prompt.length > 220 ? prompt.slice(0, 220) + '…' : prompt;
         wrap.appendChild(cap);
@@ -617,9 +628,9 @@ Spec — all visible text in the user's language:
         const build = (tp) => {
             if (cache.has(tp)) return Promise.resolve(cache.get(tp));
             if (building.has(tp)) return building.get(tp);
-            const p = C.build(spec, tp, (stage, i, n) => {
+            const p = C.build(spec, tp, (stage, i, n, wait) => {
                 prog.classList.remove('err');
-                prog.textContent = stage === 'images' ? t('imagesProgress', i, n) : t('building');
+                prog.textContent = stage === 'images' ? t('imagesProgress', i, n) : stage === 'wait' ? t('imagesProgress', i, n) + ' · ' + wait + 's' : t('building');
             }).then(res => { cache.set(tp, res); building.delete(tp); prog.textContent = '✓ ' + t('ready') + ' — ' + res.filename; return res; })
               .catch(err => { building.delete(tp); prog.classList.add('err'); prog.textContent = t('docFailed') + ': ' + (err && err.message || err); throw err; });
             building.set(tp, p);
@@ -1023,7 +1034,7 @@ Spec — all visible text in the user's language:
         try { saved = JSON.parse(localStorage.getItem('nexusAISettingsV3')) || JSON.parse(localStorage.getItem('nexusAISettingsGroqV2')); } catch (e) {}
         if (saved) settings = { ...settings, ...saved };
         delete settings.language;
-        if (!settings.model || /llama-3\.|qwen3\.8|deepseek-r1|gemma/.test(settings.model)) settings.model = DEFAULT_MODEL;
+        if (!settings.model || /llama-3\.|deepseek-r1|gemma/.test(settings.model)) settings.model = DEFAULT_MODEL;
         webSearchEnabled = !!settings.isWebSearchEnabled;
         webSearchToggle.checked = webSearchEnabled;
         updateWebSearchStatus();

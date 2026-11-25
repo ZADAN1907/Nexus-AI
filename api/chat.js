@@ -8,7 +8,7 @@
 // Non-streaming responses return { content }.
 
 const DEFAULT_MODEL = 'openai/gpt-oss-120b';
-const FALLBACK_CHAIN = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.6-27b'];
+const FALLBACK_CHAIN = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
 const MODEL_RE = /^[a-zA-Z0-9._\-/:]{2,100}$/;
 const BLOCKED_RE = /whisper|tts|guard|safeguard|playai|orpheus|distil-whisper/i;
 

@@ -24,12 +24,18 @@ export default async function handler(req, res) {
   if (process.env.POLLINATIONS_TOKEN) headers.Authorization = `Bearer ${process.env.POLLINATIONS_TOKEN}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 55000);
+  const timer = setTimeout(() => controller.abort(), 50000);
   try {
-    let r = await fetch(url, { headers, signal: controller.signal });
-    if (r.status === 429) { // anonymous tier is rate limited — wait once and retry
-      await new Promise(ok => setTimeout(ok, 6000));
-      r = await fetch(url, { headers, signal: controller.signal });
+    const r = await fetch(url, { headers, signal: controller.signal });
+    if (r.status === 402 || r.status === 429) {
+      // Anonymous tier: ~1 image / 45 s per IP. Tell the browser how long to wait.
+      let wait = parseFloat(r.headers.get('retry-after'));
+      try { const j = await r.json(); const m = /retry after (\d+)\s*s/i.exec(j?.error?.message || ''); if (m) wait = Math.max(wait || 0, +m[1]); } catch (_) {}
+      wait = Math.max(2, Math.min(60, isFinite(wait) ? wait : 20));
+      res.setHeader('Retry-After', String(Math.ceil(wait)));
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(429).json({ error: { message: `Free image limit reached, retry after ${Math.ceil(wait)}s` } });
+      return;
     }
     const type = r.headers.get('content-type') || '';
     if (!r.ok || !type.startsWith('image/')) {
@@ -40,6 +46,7 @@ export default async function handler(req, res) {
     res.setHeader('Content-Type', type);
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
     res.setHeader('Access-Control-Allow-Origin', '*');
+    if (process.env.POLLINATIONS_TOKEN) res.setHeader('X-Nexus-Unlimited', '1');
     res.status(200).send(buf);
   } catch (e) {
     res.status(504).json({ error: 'image generation timed out' });

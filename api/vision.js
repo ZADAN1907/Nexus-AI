@@ -42,6 +42,7 @@ export default async function handler(req, res) {
   // Vision-capable Groq models, tried in order (Groq retires models often).
   const VISION_MODELS = [...new Set([
     process.env.GROQ_VISION_MODEL,
+    'qwen/qwen3.8-27b',
     'qwen/qwen3.6-27b',
     'meta-llama/llama-4-maverick-17b-128e-instruct',
     'meta-llama/llama-4-scout-17b-16e-instruct'

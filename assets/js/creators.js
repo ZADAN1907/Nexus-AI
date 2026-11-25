@@ -140,6 +140,7 @@
         } else if (type === 'xlsx') {
             if (!spec.sheets && (spec.rows || spec.columns)) spec.sheets = [{ name: spec.title, columns: spec.columns, rows: spec.rows, totals: spec.totals }];
             spec.sheets = arr(spec.sheets).filter(s => s && typeof s === 'object');
+            if (!spec.title || spec.title === 'Nexus AI') { const f = spec.sheets[0] || {}; spec.title = stripMd(f.title || f.name || 'Nexus AI'); }
         } else {
             if (!spec.sections && spec.content) spec.sections = arr(spec.content);
             spec.sections = arr(spec.sections).map(s => (typeof s === 'string' ? { paragraphs: [s] } : s)).filter(Boolean);
@@ -162,6 +163,7 @@
     function blobToDataUrl(blob) {
         return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
     }
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
     async function fetchBlob(url, ms) {
         const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
         try {
@@ -172,16 +174,73 @@
             return b;
         } finally { clearTimeout(t); }
     }
-    // Fetch an image as a data URL (for embedding in files). Direct first, then proxy.
-    async function fetchImageDataUrl(prompt, w, h, seed) {
-        seed = seed || randSeed();
-        const tries = [() => fetchBlob(imageUrl(prompt, w, h, seed), 70000), () => fetchBlob(proxyImageUrl(prompt, w, h, seed), 70000),
-            () => fetchBlob(imageUrl(prompt, w, h, seed + 1, 'turbo'), 60000)];
-        let lastErr;
-        for (const tr of tries) {
-            try { return await blobToDataUrl(await tr()); } catch (e) { lastErr = e; }
+
+    // ---- free image generation with rate-limit handling -----------------
+    // The anonymous Pollinations tier allows ~1 image / 45 s per IP. We use two
+    // "lanes": the user's own IP (direct request) and the Vercel proxy (server IP).
+    // Requests are serialised; each lane remembers when it may be used again.
+    // Finished images are cached in the Cache API so reloading a chat is free.
+    const lane = { direct: 0, proxy: 0 };
+    const laneOff = { direct: false, proxy: false };
+    let proxyUnlimited = false;
+    let imageQueue = Promise.resolve();
+    const CACHE_NAME = 'nexus-images-v1';
+    const cacheKey = (prompt, w, h, seed) => 'https://nexus-cache.local/img?' + new URLSearchParams({ p: String(prompt).slice(0, 900), w, h, s: seed });
+    async function cacheGet(key) { try { const c = await caches.open(CACHE_NAME); const r = await c.match(key); return r ? await r.blob() : null; } catch (e) { return null; } }
+    async function cachePut(key, blob) { try { const c = await caches.open(CACHE_NAME); await c.put(key, new Response(blob, { headers: { 'Content-Type': blob.type } })); } catch (e) {} }
+    async function attempt(url) {
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 75000);
+        try {
+            const r = await fetch(url, { signal: ctl.signal });
+            if (r.status === 402 || r.status === 429) {
+                let wait = parseFloat(r.headers.get('retry-after'));
+                try { const j = await r.json(); const m = /retry after (\d+)\s*s/i.exec((j && j.error && (j.error.message || j.error)) || ''); if (m) wait = Math.max(wait || 0, +m[1]); } catch (e) {}
+                return { retryAfter: Math.max(2, isFinite(wait) ? wait : 20) };
+            }
+            if (!r.ok) return { fatal: r.status === 404 || r.status >= 500, error: 'HTTP ' + r.status };
+            if (r.headers.get('x-nexus-unlimited') === '1') proxyUnlimited = true;
+            const b = await r.blob();
+            if (!/^image\//.test(b.type) || b.size < 1500) return { error: 'not an image' };
+            return { blob: b };
+        } catch (e) { return { fatal: e.name !== 'AbortError', error: e.message }; }
+        finally { clearTimeout(t); }
+    }
+    async function generate(prompt, w, h, seed, onWait) {
+        const key = cacheKey(prompt, w, h, seed);
+        const cached = await cacheGet(key);
+        if (cached) return cached;
+        const deadline = Date.now() + 180000;
+        let lastErr = 'image generation failed';
+        while (Date.now() < deadline) {
+            const lanes = ['direct', 'proxy'].filter(l => !laneOff[l]);
+            if (!lanes.length) break;
+            lanes.sort((a, b) => lane[a] - lane[b]);
+            const l = proxyUnlimited && lanes.includes('proxy') ? 'proxy' : lanes[0];
+            const wait = lane[l] - Date.now();
+            if (wait > 0) {
+                for (let left = Math.ceil(wait / 1000); left > 0; left--) { onWait && onWait(left); await sleep(1000); }
+            }
+            const res = await attempt(l === 'direct' ? imageUrl(prompt, w, h, seed) : proxyImageUrl(prompt, w, h, seed));
+            if (res.blob) {
+                if (l === 'direct') lane.direct = Date.now() + 46000;
+                cachePut(key, res.blob);
+                return res.blob;
+            }
+            if (res.retryAfter) { lane[l] = Date.now() + res.retryAfter * 1000; continue; }
+            lastErr = res.error;
+            if (res.fatal) laneOff[l] = true; else lane[l] = Date.now() + 5000;
         }
-        throw lastErr || new Error('image failed');
+        throw new Error(lastErr);
+    }
+    // Public: get an image blob (queued so lanes are shared fairly).
+    function generateImage(prompt, w, h, seed, onWait) {
+        const job = imageQueue.then(() => generate(prompt, w, h, seed, onWait));
+        imageQueue = job.catch(() => {});
+        return job;
+    }
+    // Fetch an image as a data URL (for embedding in files).
+    async function fetchImageDataUrl(prompt, w, h, seed, onWait) {
+        return blobToDataUrl(await generateImage(prompt, w, h, seed || randSeed(), onWait));
     }
     function imageSize(dataUrl) {
         return new Promise(res => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth || 1024, h: im.naturalHeight || 768 }); im.onerror = () => res({ w: 1024, h: 768 }); im.src = dataUrl; });
@@ -193,13 +252,13 @@
         return out;
     }
     // Collect image prompts from a spec, fetch them sequentially (the free tier is rate-limited).
-    async function resolveImages(jobs, onProgress) {
+    async function resolveImages(jobs, onProgress, max = 4) {
         const result = new Map();
-        const list = jobs.slice(0, 8);
+        const list = jobs.slice(0, max);
         for (let i = 0; i < list.length; i++) {
             const j = list[i];
             onProgress && onProgress('images', i + 1, list.length);
-            try { result.set(j.key, await fetchImageDataUrl(j.prompt, j.w, j.h, j.seed)); } catch (e) { /* skip image */ }
+            try { result.set(j.key, await fetchImageDataUrl(j.prompt, j.w, j.h, j.seed || (1000 + i), wait => onProgress && onProgress('wait', i + 1, list.length, wait))); } catch (e) { /* skip image */ }
         }
         return result;
     }
@@ -396,7 +455,8 @@
                 return;
             }
             if (layout === 'timeline' || layout === 'process' || layout === 'steps' || layout === 'roadmap') {
-                const steps = arr(s.steps || s.items || s.events || s.bullets).slice(0, 6);
+                const tl = s.timeline && !Array.isArray(s.timeline) ? s.timeline : null;
+                const steps = arr(s.steps || (tl && (tl.steps || tl.items || tl.events)) || (Array.isArray(s.timeline) ? s.timeline : null) || s.items || s.events || s.bullets).slice(0, 6);
                 const n = Math.max(1, steps.length), sw = (W - 2 * M) / n, ly = top + 1.0;
                 slide.addShape(S.line, { x: M + sw / 2, y: ly, w: (W - 2 * M) - sw, h: 0, line: { color: T.muted, width: 2, dashType: 'dash' } });
                 steps.forEach((st, k) => {
@@ -442,7 +502,7 @@
         await loadLib('docx');
         const D = window.docx;
         const T = pickTheme(spec);
-        const imgs = await resolveImages(collectDocImages(spec), onProgress);
+        const imgs = await resolveImages(collectDocImages(spec), onProgress, 3);
         onProgress && onProgress('build');
         const rtl = !!(window.NexusI18n && window.NexusI18n.LANG.rtl);
         const CW = 9026; // content width (A4, 1" margins) in twips
@@ -543,7 +603,7 @@
     function specText(spec) { try { return JSON.stringify(spec); } catch (e) { return ''; } }
 
     async function buildPdf(spec, onProgress) {
-        const imgs = await resolveImages(collectDocImages(spec), onProgress);
+        const imgs = await resolveImages(collectDocImages(spec), onProgress, 3);
         onProgress && onProgress('build');
         const plain = specText(spec).replace(EMOJI_RE, '');
         if (!PDF_OK.test(plain.replace(/\\u[0-9a-fA-F]{4}/g, ''))) return buildPdfHtml(spec, imgs);
@@ -901,5 +961,5 @@
         setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
 
-    window.NexusCreate = { parseLenient, normalizeSpec, build, download, previewHtml, describe, markdownToSpec, imageUrl, proxyImageUrl, randSeed, fetchBlob, THEMES, loadLib, _internal: { mdRuns, toNumber, prepareSheets, docHtml } };
+    window.NexusCreate = { generateImage, parseLenient, normalizeSpec, build, download, previewHtml, describe, markdownToSpec, imageUrl, proxyImageUrl, randSeed, fetchBlob, THEMES, loadLib, _internal: { mdRuns, toNumber, prepareSheets, docHtml } };
 })();
