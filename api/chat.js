@@ -1,88 +1,134 @@
 // /api/chat.js
-// Nexus AI frontend'inin beklediği endpoint. Groq'un OpenAI-uyumlu
-// /chat/completions endpoint'ine proxy yapar. API anahtarı burada,
-// sunucu tarafında (Vercel environment variable) kalır — tarayıcıya
-// hiçbir zaman gönderilmez.
+// Proxy to Groq's OpenAI-compatible /chat/completions endpoint.
+// The API key stays on the server (Vercel environment variable GROQ_API_KEY).
+//
+// Request body: { model, messages, temperature, max_tokens, stream (default true),
+//                 reasoning: 'low'|'medium'|'high', json: boolean }
+// Streaming responses are passed through as Server-Sent Events.
+// Non-streaming responses return { content }.
+
+const DEFAULT_MODEL = 'openai/gpt-oss-120b';
+const FALLBACK_CHAIN = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.6-27b'];
+const MODEL_RE = /^[a-zA-Z0-9._\-/:]{2,100}$/;
+const BLOCKED_RE = /whisper|tts|guard|safeguard|playai|orpheus|distil-whisper/i;
+
+function buildBody(model, input, withExtras) {
+  const body = {
+    model,
+    messages: input.messages,
+    temperature: typeof input.temperature === 'number' ? Math.max(0, Math.min(2, input.temperature)) : 0.7,
+    max_completion_tokens: Math.max(256, Math.min(32000, parseInt(input.max_tokens, 10) || 8192)),
+    stream: input.stream !== false
+  };
+  if (withExtras) {
+    const effort = ['low', 'medium', 'high'].includes(input.reasoning) ? input.reasoning : 'low';
+    if (/gpt-oss/.test(model)) {
+      body.reasoning_effort = effort;
+      body.include_reasoning = false;
+    } else if (/qwen/.test(model)) {
+      body.reasoning_format = 'hidden';
+    }
+    if (input.json) body.response_format = { type: 'json_object' };
+  }
+  return body;
+}
+
+async function callGroq(apiKey, body, signal) {
+  return fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(body),
+    signal
+  });
+}
+
+function friendlyError(status, detail) {
+  let msg = '';
+  try { msg = JSON.parse(detail)?.error?.message || ''; } catch (_) { msg = String(detail || '').slice(0, 300); }
+  if (status === 429) return 'Rate limit reached on the AI provider — please wait a few seconds and try again. ' + (msg ? `(${msg.slice(0, 160)})` : '');
+  if (status === 413) return 'The conversation is too long for this model — start a new chat or attach smaller files.';
+  if (status === 401) return 'Invalid GROQ_API_KEY on the server.';
+  return msg || `AI provider error (HTTP ${status})`;
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Sadece POST desteklenir.' });
+    res.status(405).json({ error: { message: 'Only POST is supported.' } });
     return;
   }
-
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
-    res.status(500).json({
-      error: 'GROQ_API_KEY ortam değişkeni ayarlanmamış. Vercel > Project Settings > Environment Variables kısmından ekleyin.'
-    });
+    res.status(500).json({ error: { message: 'GROQ_API_KEY is not set. Add it in Vercel → Project Settings → Environment Variables.' } });
     return;
   }
 
-  const { model, messages, temperature, max_tokens } = req.body || {};
+  const input = req.body || {};
+  if (!Array.isArray(input.messages) || !input.messages.length) {
+    res.status(400).json({ error: { message: '"messages" must be a non-empty array.' } });
+    return;
+  }
+  input.messages = input.messages
+    .filter(m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string')
+    .map(m => ({ role: m.role, content: m.content.slice(0, 120000) }));
 
-  if (!messages || !Array.isArray(messages)) {
-    res.status(400).json({ error: 'messages alanı gerekli (dizi olmalı).' });
+  const requested = typeof input.model === 'string' && MODEL_RE.test(input.model) && !BLOCKED_RE.test(input.model) ? input.model : DEFAULT_MODEL;
+  const chain = [requested, ...FALLBACK_CHAIN.filter(m => m !== requested)];
+
+  const abort = new AbortController();
+  req.on?.('close', () => { if (!res.writableEnded) abort.abort(); });
+
+  let groqRes = null;
+  let lastStatus = 502;
+  let lastDetail = '';
+  outer:
+  for (const model of chain) {
+    // first try with reasoning/json extras, then without (older models reject unknown params)
+    for (const extras of [true, false]) {
+      try {
+        groqRes = await callGroq(apiKey, buildBody(model, input, extras), abort.signal);
+      } catch (e) {
+        lastStatus = 502; lastDetail = 'Could not reach Groq: ' + (e?.message || 'network error');
+        groqRes = null;
+        continue;
+      }
+      if (groqRes.ok) break outer;
+      lastStatus = groqRes.status;
+      try { lastDetail = await groqRes.text(); } catch (_) { lastDetail = ''; }
+      groqRes = null;
+      if (lastStatus === 400 && extras && /reasoning|response_format|include_reasoning|json/i.test(lastDetail)) continue; // retry without extras
+      break;
+    }
+    // try the next model only when this one is unavailable / overloaded / unknown
+    if (![404, 400, 429, 503, 498, 500].includes(lastStatus) || (lastStatus === 400 && !/model/i.test(lastDetail))) break;
+  }
+
+  if (!groqRes) {
+    res.status(lastStatus || 502).json({ error: { message: friendlyError(lastStatus, lastDetail) } });
     return;
   }
 
-  // Groq, llama-3.3-70b-versatile ve llama-3.1-8b-instant modellerini
-  // 17 Haziran 2026'da kullanımdan kaldırdı (bkz. console.groq.com/docs/deprecations).
-  // Frontend'de eski/artık geçersiz bir model adı gelirse sessizce güncel
-  // bir Groq modeline düş.
-  const ALLOWED_MODELS = new Set([
-    'openai/gpt-oss-120b',
-    'openai/gpt-oss-20b',
-    'qwen/qwen3.8-27b'
-  ]);
-  const safeModel = ALLOWED_MODELS.has(model) ? model : 'openai/gpt-oss-120b';
-
-  let groqRes;
-  try {
-    groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify({
-        model: safeModel,
-        messages,
-        temperature: typeof temperature === 'number' ? temperature : 0.7,
-        max_tokens: max_tokens || 4096,
-        stream: true
-      })
-    });
-  } catch (e) {
-    res.status(502).json({ error: "Groq API'ye ulaşılamadı: " + (e?.message || 'ağ hatası') });
+  if (input.stream === false) {
+    const data = await groqRes.json().catch(() => null);
+    res.status(200).json({ content: data?.choices?.[0]?.message?.content || '' });
     return;
   }
 
-  if (!groqRes.ok || !groqRes.body) {
-    let detail = '';
-    try { detail = await groqRes.text(); } catch (_) {}
-    res.status(groqRes.status || 502).json({ error: 'Groq API hatası', detail });
-    return;
-  }
-
-  // Frontend, "data: {...}\n\n" satırlarını ve sonunda "data: [DONE]" bekliyor.
-  // Groq zaten tam olarak bu formatta stream ediyor, olduğu gibi aktarıyoruz.
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no'
   });
-
   const reader = groqRes.body.getReader();
   const decoder = new TextDecoder();
   try {
-    while (true) {
+    for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       res.write(decoder.decode(value, { stream: true }));
     }
   } catch (e) {
-    // İstemci bağlantıyı kapatmış olabilir, sessizce bitir.
+    // client disconnected or upstream aborted
   } finally {
     res.end();
   }

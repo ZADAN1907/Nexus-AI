@@ -1,13 +1,9 @@
 // /api/vision.js
-// Nexus AI frontend'i görsel yüklendiğinde bu endpoint'e Gemini formatında
-// bir istek atıyor: { contents: [{ parts: [...] }] } ve aynı formatta
-// ({ candidates: [{ content: { parts: [{ text }] } }] }) bir cevap bekliyor.
-//
-// Gemini API sürekli hata verdiği (503/429/ACCESS_TOKEN_TYPE_UNSUPPORTED vb.)
-// için görsel analizi artık GROQ'un multimodal (vision) modeline yapılıyor.
-// Frontend HİÇ değişmedi: burada tek iş, gelen Gemini-şekilli isteği Groq'un
-// OpenAI-uyumlu chat/completions formatına çevirmek, Groq'a atmak ve dönen
-// cevabı tekrar Gemini şekline sarıp frontend'e iletmek.
+// Image understanding. The frontend sends a Gemini-shaped request
+// ({ contents: [{ parts: [{ inline_data }, { text }] }], language }) and expects
+// a Gemini-shaped answer ({ candidates: [{ content: { parts: [{ text }] } }] }).
+// The request is translated to Groq's OpenAI-compatible multimodal format.
+// Set GROQ_VISION_MODEL in Vercel to override the model list below.
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -40,22 +36,16 @@ export default async function handler(req, res) {
 
   const mimeType = imagePart.inline_data.mime_type || 'image/jpeg';
   const base64 = imagePart.inline_data.data;
-  const promptText = textPart?.text || 'Bu görseli Türkçe olarak ayrıntılı biçimde analiz et.';
+  const language = typeof body.language === 'string' ? body.language.slice(0, 40) : 'English';
+  const promptText = textPart?.text || `Analyse this image in detail. Write the answer in ${language}.`;
 
-  // Groq'un vision destekleyen modeli.
-  // NOT: meta-llama/llama-4-scout-17b-16e-instruct ve
-  // meta-llama/llama-4-maverick-17b-128e-instruct Groq tarafından
-  // kullanımdan kaldırıldı (artık HTTP 404 dönüyorlar). qwen/qwen3.6-27b
-  // de yerini qwen/qwen3.8-27b'ye bıraktı (Groq'un güncel model listesine
-  // göre şu an desteklenen tek vision modeli budur, "preview" statüsünde).
-  // Groq'un multimodal model listesi sık değiştiği için önce ortam
-  // değişkeni GROQ_VISION_MODEL kontrol edilir, sonra bilinen modellere
-  // sırayla düşülür.
-  const VISION_MODELS = [
+  // Vision-capable Groq models, tried in order (Groq retires models often).
+  const VISION_MODELS = [...new Set([
     process.env.GROQ_VISION_MODEL,
-    'qwen/qwen3.8-27b',
-    'qwen/qwen3.6-27b'
-  ].filter(Boolean);
+    'qwen/qwen3.6-27b',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+    'meta-llama/llama-4-scout-17b-16e-instruct'
+  ].filter(Boolean))];
 
   const groqBody = {
     messages: [
@@ -82,7 +72,7 @@ export default async function handler(req, res) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`
         },
-        body: JSON.stringify({ ...groqBody, model })
+        body: JSON.stringify({ ...groqBody, model, ...(/qwen/.test(model) ? { reasoning_format: 'hidden' } : {}) })
       });
     } catch (e) {
       lastErr = "Groq API'ye ulaşılamadı: " + (e?.message || 'ağ hatası');
@@ -99,7 +89,7 @@ export default async function handler(req, res) {
     }
 
     const data = await groqRes.json().catch(() => null);
-    const text = data?.choices?.[0]?.message?.content;
+    const text = String(data?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
     if (!text) {
       lastErr = `Groq boş yanıt döndürdü (${model}).`;
       continue;

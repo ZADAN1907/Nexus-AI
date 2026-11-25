@@ -61,17 +61,17 @@ const SEARXNG_INSTANCES = [
 
 function parseSearXNGJson(data) {
   return (data?.results || []).slice(0, 8).map(r => ({
-    title: decodeHtmlEntities((r.title || 'Kaynak').trim()).substring(0, 100),
+    title: decodeHtmlEntities((r.title || 'Source').trim()).substring(0, 100),
     url: r.url,
     snippet: decodeHtmlEntities((r.content || '').trim()).substring(0, 320),
     source: 'SearXNG' + (r.engine ? ` (${r.engine})` : '')
   })).filter(r => r.url && r.title);
 }
 
-async function searchSearXNG(query, timeoutMs) {
+async function searchSearXNG(query, timeoutMs, lang) {
   const q = encodeURIComponent(query);
   const attempts = SEARXNG_INSTANCES.map(base =>
-    fetchWithTimeout(`${base}/search?q=${q}&format=json&language=auto`, timeoutMs, {
+    fetchWithTimeout(`${base}/search?q=${q}&format=json&language=${lang && lang !== 'en' ? lang : 'auto'}`, timeoutMs, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; NexusAI/1.0)' }
     }).then(async r => {
       if (!r.ok) throw new Error('http ' + r.status);
@@ -113,13 +113,18 @@ async function searchDuckDuckGoIA(query, timeoutMs) {
     const data = await r.json();
     const out = [];
     if (data.AbstractText?.length > 50) {
-      out.push({ title: data.Heading || 'Özet', url: data.AbstractURL || `https://duckduckgo.com/?q=${q}`, snippet: data.AbstractText.substring(0, 300), source: 'DuckDuckGo' });
+      out.push({ title: data.Heading || 'Summary', url: data.AbstractURL || `https://duckduckgo.com/?q=${q}`, snippet: data.AbstractText.substring(0, 300), source: 'DuckDuckGo' });
     }
     (data.RelatedTopics || []).slice(0, 3).forEach(t => {
-      if (t.Text && t.FirstURL) out.push({ title: t.Text.split(' - ')[0]?.substring(0, 60) || 'Kaynak', url: t.FirstURL, snippet: t.Text.substring(0, 250), source: 'DuckDuckGo' });
+      if (t.Text && t.FirstURL) out.push({ title: t.Text.split(' - ')[0]?.substring(0, 60) || 'Source', url: t.FirstURL, snippet: t.Text.substring(0, 250), source: 'DuckDuckGo' });
     });
     return out;
   } catch (e) { return []; }
+}
+
+// GitHub results only make sense for programming questions
+function looksTechnical(q) {
+  return /\b(github|repo|library|librar|framework|npm|pip|package|api|sdk|code|kod|javascript|typescript|python|java|rust|golang|react|vue|node|docker|kubernetes|linux|bug|error|hata)\b/i.test(q);
 }
 
 // ---------- GitHub repo arama ----------
@@ -135,7 +140,7 @@ async function searchGitHub(query, timeoutMs) {
     return (data.items || []).map(repo => ({
       title: repo.full_name + (repo.stargazers_count ? ` ⭐${repo.stargazers_count}` : ''),
       url: repo.html_url,
-      snippet: decodeHtmlEntities(repo.description || 'Açıklama yok').substring(0, 300) + (repo.language ? ` [${repo.language}]` : ''),
+      snippet: decodeHtmlEntities(repo.description || '').substring(0, 300) + (repo.language ? ` [${repo.language}]` : ''),
       source: 'GitHub'
     }));
   } catch (e) { return []; }
@@ -184,23 +189,25 @@ export default async function handler(req, res) {
     return;
   }
 
-  const wikiLang = language === 'tr' ? 'tr' : 'en';
+  const lang = typeof language === 'string' && /^[a-z]{2,3}$/.test(language) ? language : 'en';
+  const wikiLang = lang;
 
-  const [searxngRes, wikiRes, ddgIaRes, githubRes] = await Promise.all([
-    searchSearXNG(query, TIMEOUT_MS),
+  const [searxngRes, wikiRes, ddgIaRes, githubRes, wikiEnRes] = await Promise.all([
+    searchSearXNG(query, TIMEOUT_MS, lang),
     searchWikipedia(query, wikiLang, TIMEOUT_MS),
     searchDuckDuckGoIA(query, TIMEOUT_MS),
-    searchGitHub(query, TIMEOUT_MS)
+    looksTechnical(query) ? searchGitHub(query, TIMEOUT_MS) : Promise.resolve([]),
+    wikiLang !== 'en' ? searchWikipedia(query, 'en', TIMEOUT_MS) : Promise.resolve([])
   ]);
 
-  let results = dedupeResults([...searxngRes, ...githubRes, ...wikiRes, ...ddgIaRes]);
+  let results = dedupeResults([...searxngRes, ...wikiRes, ...githubRes, ...ddgIaRes, ...wikiEnRes]);
 
   if (results.length === 0) {
     res.status(200).json({
       results: [{
-        title: 'Arama sonucu bulunamadı',
+        title: 'No results — open in DuckDuckGo',
         url: `https://duckduckgo.com/?q=${encodeURIComponent(query)}`,
-        snippet: `"${query}" için arama motorunda sonuçları görüntülemek üzere tıklayın.`,
+        snippet: `No search results could be retrieved for "${query}".`,
         source: '—'
       }]
     });
@@ -210,7 +217,7 @@ export default async function handler(req, res) {
   results = results.slice(0, 8);
 
   if (deepRead !== false) {
-    const deepReadCandidates = results.filter(r => (r.source || '').startsWith('SearXNG') || r.source === 'GitHub').slice(0, 3);
+    const deepReadCandidates = results.filter(r => (r.source || '').startsWith('SearXNG') || r.source === 'Wikipedia').slice(0, 3);
     await Promise.all(deepReadCandidates.map(async r => {
       const text = await fetchPageFullText(r.url, 9000);
       if (text) r.fullText = text;
