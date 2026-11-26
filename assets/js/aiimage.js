@@ -69,10 +69,10 @@ export function load(onProgress = () => {}) {
         for (const [key, path, mb, extra] of MODELS) {
             const buf = await fetchCached(BASE + path, (bytes, cached, total) => {
                 const pct = Math.min(99, Math.round((doneMB + bytes / 1048576) / TOTAL_MB * 100));
-                onProgress(cached ? `🧠 AI model yükleniyor… ${pct}%` : `⬇️ AI görsel modeli indiriliyor (bir kez, ~2.4 GB)… ${pct}%`);
+                onProgress(cached ? `AI model yükleniyor… ${pct}%` : `AI görsel modeli indiriliyor (bir kez, ~2.4 GB)… ${pct}%`);
             });
             doneMB += mb;
-            onProgress(`🧠 AI model hazırlanıyor (${key})…`);
+            onProgress(`AI model hazırlanıyor (${key})…`);
             sessions[key] = await ort.InferenceSession.create(buf, { ...opt, ...extra, ...(key === 'text_encoder' ? { preferredOutputLocation: { last_hidden_state: 'gpu-buffer' } } : {}) });
         }
         return { ort, tok, sessions };
@@ -94,7 +94,7 @@ export function generate({ prompt, width = 512, height = 512, seed } = {}, onPro
     return job;
     async function run() {
         const { ort, tok, sessions } = await load(onProgress);
-        onProgress('🎨 AI görsel oluşturuluyor…');
+        onProgress('AI görsel oluşturuluyor…');
         const w = Math.max(256, Math.min(768, Math.round(width / 64) * 64));
         const h = Math.max(256, Math.min(768, Math.round(height / 64) * 64));
         const { input_ids } = await tok(String(prompt || '').slice(0, 600), { padding: 'max_length', max_length: 77, truncation: true, return_tensor: false });

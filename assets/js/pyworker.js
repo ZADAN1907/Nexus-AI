@@ -141,7 +141,7 @@ class Video:
                 last = nexus_js.video_push(self.vid, a)
             self.n += 1
             if self.n % 30 == 0:
-                nexus_js.progress(f"🎬 {self.n} kare")
+                nexus_js.progress(f"{self.n} kare")
         return _Await(last)
 
     async def _close(self):
@@ -181,7 +181,7 @@ def animate(render, seconds=8, fps=30, name="video.mp4", music=None, audio=None,
         s = i / fps
         vid.add(render(i / max(1, total - 1), s))
         if i % fps == 0:
-            nexus_js.progress(f"🎬 {i}/{total} kare")
+            nexus_js.progress(f"{i}/{total} kare")
     return vid.close()
 
 def save_video(frames, fps=30, name="video.mp4", audio=None, sample_rate=44100):
@@ -329,7 +329,7 @@ async def ai_images(prompts, width=1280, height=720, seed=None):
     """Several AI images (e.g. one per video scene), generated one after another."""
     out = []
     for i, p in enumerate(prompts):
-        nexus_js.progress(f"🎨 AI görsel {i + 1}/{len(prompts)}")
+        nexus_js.progress(f"AI görsel {i + 1}/{len(prompts)}")
         out.append(await ai_image(p, width, height, None if seed is None else seed + i))
     return out
 
@@ -587,16 +587,16 @@ async function ensurePackages(code) {
   if (!imports.length) return imports;
   // the nexus design kit draws with Pillow + numpy and uses matplotlib's fonts
   if (imports.includes('nexus')) {
-    status('📦 numpy, Pillow, matplotlib');
+    status('Paketler: numpy, Pillow, matplotlib');
     try { await py.loadPackage(['numpy', 'pillow', 'matplotlib'], { messageCallback: () => {}, errorCallback: () => {} }); } catch (e) { }
   }
-  await py.loadPackagesFromImports(code, { messageCallback: m => { if (/^Loading /.test(m)) status('📦 ' + m.replace(/^Loading /, '').slice(0, 80)); }, errorCallback: () => {} });
+  await py.loadPackagesFromImports(code, { messageCallback: m => { if (/^Loading /.test(m)) status('Paket: ' + m.replace(/^Loading /, '').slice(0, 80)); }, errorCallback: () => {} });
   const missing = py.globals.get('_nx_missing')(py.toPy(imports)).toJs().filter(n => n !== 'nexus' && n !== 'nexus_js' && n !== 'js' && n !== 'pyodide');
   if (missing.length) {
     const micropip = py.pyimport('micropip');
     for (const name of missing) {
       const pkg = PIP_NAMES[name] || name;
-      status('📦 pip install ' + pkg);
+      status('pip install ' + pkg);
       try { await micropip.install(pkg); } catch (e) { post({ type: 'stderr', id: currentId, text: `[pip] ${pkg}: ${String(e.message || e).split('\n').pop()}\n` }); }
     }
   }
@@ -749,7 +749,7 @@ self.onmessage = async ev => {
       await ready;
       const micropip = py.pyimport('micropip');
       for (const p of msg.packages) {
-        status('📦 ' + p);
+        status('Paket: ' + p);
         try { await py.loadPackage(p, { messageCallback: () => {} }); } catch (e) { }
         if (py.globals.get('_nx_missing')(py.toPy([p.replace(/-/g, '_')])).toJs().length) await micropip.install(p);
         post({ type: 'stdout', id: msg.id, text: `✓ ${p}\n` });

@@ -1667,3 +1667,19 @@ body.art-open .art-panel { display: flex; }
 @media (prefers-reduced-motion: reduce) { .media-ph::before, .media-ph::after, .media-ico, .media-bar i.indet { animation-duration: 4s; } }
 .media-ph { width: 420px; max-width: 100%; }
 .media-ph.video { width: 560px; }
+
+/* ===== v4.6: SVG icons instead of emoji ===== */
+svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
+.tool-ico svg.ico, .qc-ico svg.ico { vertical-align: middle; }
+.quick-card .qc-ico { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: var(--surface3); color: var(--text); }
+.tool-check svg.ico { color: var(--text); }
+.user-mode { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--text2); background: var(--surface3); border: 1px solid var(--border2); border-radius: 999px; padding: 2px 9px 2px 7px; margin-bottom: 6px; }
+.chat-item-title svg.ico { color: var(--text3); margin-right: 2px; }
+#modeChipLabel { display: inline-flex; align-items: center; gap: 6px; }
+.media-ico { display: inline-flex; color: var(--text); }
+.media-fail svg.ico { color: #f5a524; }
+.run-term { display: inline-flex; align-items: center; gap: 4px; }
+.run-ico svg.ico { color: var(--success); }
+.st-error .run-ico svg.ico, .st-stopped .run-ico svg.ico { color: var(--danger); }
+.py-btn svg.ico, .copy-button svg.ico, .art-btn svg.ico, .doc-btn svg.ico { vertical-align: -0.18em; }
+.pl-box svg.ico { color: var(--success); }

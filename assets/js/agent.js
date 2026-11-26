@@ -170,11 +170,11 @@ catch(e){up({t:'x',s:'Could not start the JavaScript sandbox: '+e.message});up({
             <div class="art-tabs"><button type="button" data-tab="preview" class="on"></button><button type="button" data-tab="code"></button></div>
             <div class="art-actions">
               <button type="button" class="art-btn" data-act="improve"></button>
-              <button type="button" class="art-btn icon" data-act="reload" title="↻">↻</button>
-              <button type="button" class="art-btn icon" data-act="copy">⧉</button>
-              <button type="button" class="art-btn icon" data-act="dl">⬇</button>
-              <button type="button" class="art-btn icon" data-act="newtab">↗</button>
-              <button type="button" class="art-btn icon" data-act="close">✕</button>
+              <button type="button" class="art-btn icon" data-act="reload">${(window.ico ? window.ico('refresh', 15) : '')}</button>
+              <button type="button" class="art-btn icon" data-act="copy">${(window.ico ? window.ico('copy', 15) : '')}</button>
+              <button type="button" class="art-btn icon" data-act="dl">${(window.ico ? window.ico('download', 15) : '')}</button>
+              <button type="button" class="art-btn icon" data-act="newtab">${(window.ico ? window.ico('external', 15) : '')}</button>
+              <button type="button" class="art-btn icon" data-act="close">${(window.ico ? window.ico('x', 15) : '')}</button>
             </div></div>
             <div class="art-err" hidden><span class="art-err-msg"></span><button type="button" class="art-btn" data-act="fix"></button></div>
             <div class="art-body"><iframe class="art-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-downloads" referrerpolicy="no-referrer" title="app"></iframe><pre class="art-code"><code></code></pre></div>`;
@@ -182,8 +182,8 @@ catch(e){up({t:'x',s:'Could not start the JavaScript sandbox: '+e.message});up({
         const q = s => panel.querySelector(s);
         q('[data-tab="preview"]').textContent = t('artPreview');
         q('[data-tab="code"]').textContent = t('artCode');
-        q('[data-act="improve"]').textContent = '✨ ' + t('improve');
-        q('[data-act="fix"]').textContent = '🛠 ' + t('fixIt');
+        q('[data-act="improve"]').innerHTML = (window.ico ? window.ico('sparkles', 13) + ' ' : '') + esc(t('improve'));
+        q('[data-act="fix"]').innerHTML = (window.ico ? window.ico('wrench', 13) + ' ' : '') + esc(t('fixIt'));
         q('[data-act="copy"]').title = t('copy'); q('[data-act="dl"]').title = t('download');
         q('[data-act="newtab"]').title = t('openFull'); q('[data-act="close"]').title = t('close');
         panel.querySelectorAll('.art-tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
@@ -193,7 +193,7 @@ catch(e){up({t:'x',s:'Could not start the JavaScript sandbox: '+e.message});up({
             const a = b.dataset.act, v = cur.item;
             if (a === 'close') closePanel();
             else if (a === 'reload') show(v, cur.versions, cur.idx);
-            else if (a === 'copy') navigator.clipboard.writeText(v.code).then(() => { b.textContent = '✓'; setTimeout(() => (b.textContent = '⧉'), 1400); });
+            else if (a === 'copy') navigator.clipboard.writeText(v.code).then(() => { b.innerHTML = window.ico ? window.ico('check', 15) : 'OK'; setTimeout(() => (b.innerHTML = window.ico ? window.ico('copy', 15) : ''), 1400); });
             else if (a === 'dl') download(v);
             else if (a === 'newtab') openTab(v);
             else if (a === 'improve' && cur.onImprove) cur.onImprove(v);
@@ -237,7 +237,7 @@ catch(e){up({t:'x',s:'Could not start the JavaScript sandbox: '+e.message});up({
         if (!panel || !d || !d.nexusArtifact || d.id !== 'panel' || d.type !== 'error') return;
         if (panelErr.length < 5) panelErr.push(d.msg);
         const box = panel.querySelector('.art-err');
-        box.querySelector('.art-err-msg').textContent = '⚠️ ' + panelErr[0];
+        box.querySelector('.art-err-msg').textContent = panelErr[0];
         box.hidden = !cur || !cur.onFix ? true : false;
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen()) closePanel(); });
@@ -331,7 +331,7 @@ catch(e){up({t:'x',s:'Could not start the JavaScript sandbox: '+e.message});up({
             pre.dataset.mm = '1';
             const src = code.textContent;
             const box = document.createElement('div'); box.className = 'mermaid-box';
-            box.innerHTML = `<div class="mm-svg"><span class="spinner"></span></div><div class="mm-tools"><button type="button" class="copy-button" data-a="code">${esc(t('artCode'))}</button><button type="button" class="copy-button" data-a="svg">⬇ SVG</button></div>`;
+            box.innerHTML = `<div class="mm-svg"><span class="spinner"></span></div><div class="mm-tools"><button type="button" class="copy-button" data-a="code">${esc(t('artCode'))}</button><button type="button" class="copy-button" data-a="svg">${(window.ico ? window.ico('download', 12) : '')} SVG</button></div>`;
             pre.before(box); pre.style.display = 'none';
             const done = svg => {
                 box.querySelector('.mm-svg').innerHTML = svg;
@@ -356,9 +356,9 @@ catch(e){up({t:'x',s:'Could not start the JavaScript sandbox: '+e.message});up({
     }
     function planHtml(items) {
         const done = items.filter(i => i.state === 'done').length;
-        return `<div class="plan-card"><div class="plan-head"><span>📋 ${esc(t('planTitle'))}</span><span class="plan-count">${done}/${items.length}</span></div>
+        return `<div class="plan-card"><div class="plan-head"><span>${(window.ico ? window.ico('plan', 14) : '')} ${esc(t('planTitle'))}</span><span class="plan-count">${done}/${items.length}</span></div>
             <div class="plan-bar"><i style="width:${items.length ? Math.round(done / items.length * 100) : 0}%"></i></div>
-            <ul>${items.map(i => `<li class="pl-${i.state}"><span class="pl-box">${i.state === 'done' ? '✓' : i.state === 'doing' ? '<span class="spinner"></span>' : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ul></div>`;
+            <ul>${items.map(i => `<li class="pl-${i.state}"><span class="pl-box">${i.state === 'done' ? (window.ico ? window.ico('check', 11) : '') : i.state === 'doing' ? '<span class="spinner"></span>' : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ul></div>`;
     }
 
     // ------------------------------------------------------------------ image helpers for the visual self-review

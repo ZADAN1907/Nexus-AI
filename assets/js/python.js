@@ -253,10 +253,10 @@
                 const media = kind === 'image' ? `<img src="${fileUrl(f)}" alt="${name}" loading="lazy">`
                     : kind === 'video' ? `<video src="${fileUrl(f)}" controls playsinline loop preload="metadata"></video>`
                         : `<audio src="${fileUrl(f)}" controls preload="metadata"></audio>`;
-                item.innerHTML = `${media}<div class="py-media-bar"><span>${name} · ${sizeStr(f.data.byteLength)}</span><span><button type="button" class="py-btn" data-act="open" title="${esc(t('open'))}">↗</button><button type="button" class="py-btn" data-act="dl">⬇ ${esc(t('download'))}</button></span></div>`;
+                item.innerHTML = `${media}<div class="py-media-bar"><span>${name} · ${sizeStr(f.data.byteLength)}</span><span><button type="button" class="py-btn" data-act="open" title="${esc(t('open'))}">${(window.ico ? window.ico('external', 13) : '')}</button><button type="button" class="py-btn" data-act="dl">${(window.ico ? window.ico('download', 13) : '')} ${esc(t('download'))}</button></span></div>`;
             } else {
                 item.className = 'py-file';
-                item.innerHTML = `<span>📄 ${name} <small>${sizeStr(f.data.byteLength)}</small></span><button type="button" class="py-btn" data-act="dl">⬇ ${esc(t('download'))}</button>`;
+                item.innerHTML = `<span>${(window.ico ? window.ico('doc', 14) : '')} ${name} <small>${sizeStr(f.data.byteLength)}</small></span><button type="button" class="py-btn" data-act="dl">${(window.ico ? window.ico('download', 13) : '')} ${esc(t('download'))}</button>`;
             }
             item.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => b.dataset.act === 'dl' ? downloadFile(f) : window.open(fileUrl(f), '_blank', 'noopener')));
             box.appendChild(item);
@@ -271,10 +271,10 @@
         const stateText = box.querySelector('.py-state-text');
         const wait = NexusRate.take('pyrun', 15, 60);
         if (wait) {
-            box.querySelector('.py-state').innerHTML = `✗ <span class="py-state-text">${esc(t('slowDown', wait))}</span>`;
+            box.querySelector('.py-state').innerHTML = `${(window.ico ? window.ico('x', 13) : '')} <span class="py-state-text">${esc(t('slowDown', wait))}</span>`;
             box.classList.add('failed');
             const act = box.querySelector('.py-run-actions');
-            act.innerHTML = `<button type="button" class="py-btn" data-act="rerun">↻ ${esc(t('runAgain'))}</button>`;
+            act.innerHTML = `<button type="button" class="py-btn" data-act="rerun">${(window.ico ? window.ico('refresh', 12) : '')} ${esc(t('runAgain'))}</button>`;
             act.querySelector('[data-act="rerun"]').onclick = () => renderRun(pre, code, opts);
             return Promise.resolve(null);
         }
@@ -294,9 +294,9 @@
         const t0 = Date.now();
         const p = run(code, { mode: 'chat', onOut, onStatus: s => { stateText.textContent = s; } });
         const finish = (ok, label) => {
-            box.querySelector('.py-state').innerHTML = `${ok ? '✓' : '✗'} <span class="py-state-text">${esc(label)}</span>`;
+            box.querySelector('.py-state').innerHTML = `${ok ? (window.ico ? window.ico('check', 13) : '') : (window.ico ? window.ico('x', 13) : '')} <span class="py-state-text">${esc(label)}</span>`;
             box.classList.toggle('failed', !ok);
-            actions.innerHTML = `<button type="button" class="py-btn" data-act="rerun">↻ ${esc(t('runAgain'))}</button>`;
+            actions.innerHTML = `<button type="button" class="py-btn" data-act="rerun">${(window.ico ? window.ico('refresh', 12) : '')} ${esc(t('runAgain'))}</button>`;
             actions.querySelector('[data-act="rerun"]').onclick = () => renderRun(pre, code, opts);
         };
         p.then(res => {
@@ -324,12 +324,12 @@
         el.innerHTML = `
             <div class="py-term-resize" title="↕"></div>
             <div class="py-term-head">
-                <span class="py-term-title">🐍 ${esc(t('terminal'))} <small class="py-term-status"></small></span>
+                <span class="py-term-title">${(window.ico ? window.ico('terminal', 14) : '')} ${esc(t('terminal'))} <small class="py-term-status"></small></span>
                 <span class="py-term-tools">
-                    <button type="button" class="py-btn" data-act="stop" title="Ctrl+C">■</button>
+                    <button type="button" class="py-btn" data-act="stop" title="Ctrl+C">${(window.ico ? window.ico('stop', 12) : '')}</button>
                     <button type="button" class="py-btn" data-act="clear" title="Ctrl+L">${esc(t('clear'))}</button>
                     <button type="button" class="py-btn" data-act="restart">${esc(t('restart'))}</button>
-                    <button type="button" class="py-btn" data-act="close" title="Esc">✕</button>
+                    <button type="button" class="py-btn" data-act="close" title="Esc">${(window.ico ? window.ico('x', 13) : '')}</button>
                 </span>
             </div>
             <div class="py-term-body">

@@ -62,14 +62,14 @@
     let activeMode = null;      // 'doc' | 'image' | 'search' | 'code' | 'think'
     let settings = { model: DEFAULT_MODEL, temperature: 0.7, isSpeechEnabled: false };
 
-    // Modes (the ✨ menu). Each mode stays on until the user clears it.
+    // Modes (the sparkles menu). Each mode stays on until the user clears it.
     const MODES = {
-        doc:    { icon: '📄', label: 'tDoc',    ph: 'phDoc',    model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
-        visual: { icon: '🖼️', label: 'tVisual', ph: 'phVisual', model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
-        video:  { icon: '🎬', label: 'tVideo',  ph: 'phVideo',  model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
-        search: { icon: '🌐', label: 'tSearch', ph: 'phSearch', reasoning: 'medium', tokens: 8192 },
-        code:   { icon: '💻', label: 'tCode',   ph: 'phCode',   model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
-        think:  { icon: '🧠', label: 'tThink',  ph: 'phThink',  model: 'openai/gpt-oss-120b', reasoning: 'high', tokens: 20000 }
+        doc:    { icon: 'doc', label: 'tDoc',    ph: 'phDoc',    model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
+        visual: { icon: 'image', label: 'tVisual', ph: 'phVisual', model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
+        video:  { icon: 'video', label: 'tVideo',  ph: 'phVideo',  model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
+        search: { icon: 'globe', label: 'tSearch', ph: 'phSearch', reasoning: 'medium', tokens: 8192 },
+        code:   { icon: 'code', label: 'tCode',   ph: 'phCode',   model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
+        think:  { icon: 'think', label: 'tThink',  ph: 'phThink',  model: 'openai/gpt-oss-120b', reasoning: 'high', tokens: 20000 }
     };
     const PY_MODES = ['video', 'visual'];
 
@@ -241,10 +241,10 @@ animate(render, seconds=6, music="epic")
     }
     const MODE_NOTE = {
         doc: 'DOCUMENT MODE is on: answer this request with ONE nexus-doc block (a real file), never with plain text. Pick the best format yourself: slides/presentation/sunum/deck → "pptx"; spreadsheet, table, budget, list of records, schedule, calculations → "xlsx"; if the user explicitly says PDF → "pdf"; anything else (report, essay, article, letter, petition, CV, proposal, plan, guide, contract, notes…) → "docx". If the user names a format, use it. Make the content complete, specific, well structured and professional. If the message is only a follow-up change, output the full updated document.',
-        visual: 'IMAGE MODE is on: create the picture(s) with ONE ```nexus-run Python script (from nexus import *). Real-world subjects, photos, scenes, products, people, places, food, nature, cars, interiors → a real AI picture: bg = await ai_image("detailed English prompt", W, H). Posters, social posts, banners, ads, covers → AI picture as background + text on top with stack()/text() (dark glass card fill=(0,0,0,110) or darker gradient behind text for contrast). Pure graphics (logos, icons, charts, patterns, infographics) → design kit only. Sizes: social post 1080x1080 / 1080x1350, banner or thumbnail 1280x720, poster 1080x1350. Text never overlaps (stack) and never overflows (max_width). Save PNG with save(img, "name.png"). If it fails, fix it and run again. Your final answer is 1–2 sentences — never show the code again.',
+        visual: 'IMAGE MODE is on: create the picture(s) with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it) — the picture only exists after the code has run, so never say it is ready before you see the run result. Real-world subjects, photos, scenes, products, people, places, food, nature, cars, interiors → a real AI picture: bg = await ai_image("detailed English prompt", W, H). Posters, social posts, banners, ads, covers → AI picture as background + text on top with stack()/text() (dark glass card fill=(0,0,0,110) or darker gradient behind text for contrast). Pure graphics (logos, icons, charts, patterns, infographics) → design kit only. Sizes: social post 1080x1080 / 1080x1350, banner or thumbnail 1280x720, poster 1080x1350. Text never overlaps (stack) and never overflows (max_width). Save PNG with save(img, "name.png"). If it fails, fix it and run again. Your final answer is 1–2 sentences — never show the code again.',
         search: 'WEB SEARCH MODE is on: research like an analyst. Start from the attached real-time search results / live data; if they are not enough, use nexus-search with better or more specific queries and nexus-fetch to read the key pages (official sources first) before answering. Answer from the results. Lead with the direct answer (numbers, dates, names), then the important details. Mention how recent the information is. If the results do not contain the answer, say so honestly and give your best knowledge clearly marked as possibly outdated.',
         code: 'CODE MODE is on: act as a senior software engineer. Give complete, working, production-quality code (no placeholders like "..." or "rest of code"), with the file name as a heading above each file, correct imports, error handling and short comments. Briefly explain the approach first. Websites, games, dashboards, tools and UI → a nexus-app block (live panel, tested automatically). Python code → test it in the terminal (nexus-run) when it can run there; JavaScript/TypeScript logic → test it with nexus-js; fix failures before answering. Look up current library APIs with nexus-search when unsure. When fixing code, show the full corrected code and explain the bug.',
-        video: 'VIDEO MODE is on: create the video with ONE ```nexus-run Python script (from nexus import *). Default = realistic: write 3–5 scene prompts in English (same subject and style in every scene, cinematic photo, varied camera angles), imgs = await ai_images(scenes, 1280, 720), then slideshow(imgs, titles=[…], seconds_per=3.5, music="calm|happy|epic|tech|sad") — titles in the user\'s language, one per scene ("Title", ("Title", "Subtitle") or None). Only for abstract/kinetic-typography/logo animations use animate(render, …) with the design kit. 8–20 s, 1280x720. If ai_image raises "need WebGPU", build the video with animate() and the design kit instead. If it fails, fix it and run again. Your final answer is 1–2 sentences — never show the code again.',
+        video: 'VIDEO MODE is on: create the video with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it) — the picture only exists after the code has run, so never say it is ready before you see the run result. Default = realistic: write 3–5 scene prompts in English (same subject and style in every scene, cinematic photo, varied camera angles), imgs = await ai_images(scenes, 1280, 720), then slideshow(imgs, titles=[…], seconds_per=3.5, music="calm|happy|epic|tech|sad") — titles in the user\'s language, one per scene ("Title", ("Title", "Subtitle") or None). Only for abstract/kinetic-typography/logo animations use animate(render, …) with the design kit. 8–20 s, 1280x720. If ai_image raises "need WebGPU", build the video with animate() and the design kit instead. If it fails, fix it and run again. Your final answer is 1–2 sentences — never show the code again.',
         think: 'DEEP THINKING MODE is on: think carefully and systematically. Break the problem down, consider alternatives and edge cases, verify calculations, then give a clear, well-justified final answer with the key reasoning steps (not the full scratch work).'
     };
 
@@ -410,7 +410,7 @@ animate(render, seconds=6, music="epic")
     function chatTitleFrom(msgs) {
         const first = msgs.find(m => m.role === 'user');
         if (!first) return t('newChat');
-        const s = (first.display || first.content).replace(/\s+/g, ' ').trim();
+        const s = NexusIcons.stripEmoji(first.display || first.content).replace(/\s+/g, ' ').trim();
         return s.length > 40 ? s.slice(0, 40) + '…' : s;
     }
     function saveCurrentChat() {
@@ -446,7 +446,9 @@ animate(render, seconds=6, music="epic")
         chats.filter(c => c.messages.length || c.id === currentChatId).forEach(chat => {
             const item = document.createElement('div');
             item.className = 'chat-item' + (chat.id === currentChatId ? ' active' : '');
-            const title = document.createElement('span'); title.className = 'chat-item-title'; title.textContent = chat.messages.length ? chat.name : t('newChat');
+            const title = document.createElement('span'); title.className = 'chat-item-title'; title.textContent = chat.messages.length ? NexusIcons.stripEmoji(chat.name) : t('newChat');
+            const fm = chat.messages.find(x => x.role === 'user');
+            if (fm && fm.mode && MODES[fm.mode]) title.insertAdjacentHTML('afterbegin', ico(MODES[fm.mode].icon, 13) + ' ');
             const del = document.createElement('button'); del.className = 'delete-chat-btn'; del.innerHTML = '<svg width="12" height="12"><use href="#icon-trash"/></svg>'; del.title = t('del');
             del.addEventListener('click', e => { e.stopPropagation(); chatToDelete = chat.id; showModal('deleteChatModal'); });
             item.addEventListener('click', () => { loadChat(chat.id); closeSidebar(); });
@@ -460,7 +462,7 @@ animate(render, seconds=6, music="epic")
         const w = document.createElement('div');
         w.className = 'welcome'; w.id = 'welcome';
         const q = t('quick');
-        const cards = [['doc', '📄', t('tDoc'), q.doc], ['visual', '🖼️', t('tVisual'), q.visual], ['video', '🎬', t('tVideo'), q.video], ['search', '🌐', t('tSearch'), q.search]];
+        const cards = [['doc', ico('doc', 20), t('tDoc'), q.doc], ['visual', ico('image', 20), t('tVisual'), q.visual], ['video', ico('video', 20), t('tVideo'), q.video], ['search', ico('globe', 20), t('tSearch'), q.search]];
         const prompts = t('prompts').slice().sort(() => Math.random() - 0.5).slice(0, 4);
         w.innerHTML = `<div class="welcome-logo-lg"><img src="assets/img/logo.jpg" alt=""></div>
             <h1>${esc(t('welcomeTitle'))}</h1><p class="sub">${esc(t('welcomeSub'))}</p>
@@ -477,7 +479,7 @@ animate(render, seconds=6, music="epic")
         activeMode = MODES[mode] ? mode : null;
         const chip = $('modeChip');
         if (activeMode) {
-            $('modeChipLabel').textContent = MODES[activeMode].icon + ' ' + t(MODES[activeMode].label);
+            $('modeChipLabel').innerHTML = ico(MODES[activeMode].icon, 14) + ' ' + esc(t(MODES[activeMode].label));
             chip.classList.add('show');
         } else chip.classList.remove('show');
         toolsMenu.querySelectorAll('.tool-item[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === activeMode));
@@ -564,20 +566,20 @@ animate(render, seconds=6, music="epic")
                 const lang = codeLang(block);
                 const code = block.textContent;
                 const tools = document.createElement('div'); tools.className = 'code-tools';
-                const mk = (label, fn) => { const b = document.createElement('button'); b.className = 'copy-button'; b.type = 'button'; b.textContent = label; b.onclick = fn; tools.appendChild(b); return b; };
+                const mk = (label, fn, html) => { const b = document.createElement('button'); b.className = 'copy-button'; b.type = 'button'; if (html) b.innerHTML = html; else b.textContent = label; b.onclick = fn; tools.appendChild(b); return b; };
                 const reactish = /^(jsx|tsx|javascript|js|typescript|ts)$/.test(lang) && /export\s+default/.test(code) && /<[A-Za-z][\s\S]*>/.test(code) && /react|useState|return\s*\(/.test(code);
-                if (isPreviewable(lang, code) || (A && reactish)) mk('▶ ' + t('preview'), () => {
+                if (isPreviewable(lang, code) || (A && reactish)) mk('', () => {
                     const k = reactish ? 'react' : (lang === 'svg' || /^\s*<svg/i.test(block.textContent)) ? 'svg' : 'html';
                     if (A) openApp(block.textContent, k); else openPreview(block.textContent, lang);
-                });
+                }, ico('play', 11) + ' ' + esc(t('preview')));
                 if (/^(python|py|python3)$/.test(lang) && window.NexusPy) {
-                    mk('▶ ' + t('run'), () => window.NexusPy.renderRun(pre, block.textContent)).classList.add('run-btn');
+                    mk('', () => window.NexusPy.renderRun(pre, block.textContent), ico('play', 11) + ' ' + esc(t('run'))).classList.add('run-btn');
                 }
-                if (code.split('\n').length > 1) mk('⬇', () => {
+                if (code.split('\n').length > 1) mk('', () => {
                     const ext = CODE_EXT[lang] || 'txt';
                     const name = ext === 'Dockerfile' ? 'Dockerfile' : 'nexus-code.' + ext;
                     C.download(new Blob([block.textContent], { type: 'text/plain;charset=utf-8' }), name);
-                }).title = t('download');
+                }, ico('download', 13)).title = t('download');
                 const copyBtn = mk(t('copy'), () => navigator.clipboard.writeText(block.textContent).then(() => { copyBtn.textContent = t('copied'); setTimeout(() => (copyBtn.textContent = t('copy')), 1800); }).catch(() => { copyBtn.textContent = t('error'); }));
                 pre.appendChild(tools);
                 if (lang && !pre.querySelector('.code-lang')) { const l = document.createElement('span'); l.className = 'code-lang'; l.textContent = lang; pre.appendChild(l); }
@@ -599,7 +601,8 @@ animate(render, seconds=6, music="epic")
         removeWelcome();
         if (m.role === 'user') {
             const { div, body } = messageShell('user');
-            body.innerHTML = mdToHtml(m.display || m.content);
+            body.innerHTML = mdToHtml(NexusIcons.stripEmoji(m.display || m.content));
+            if (m.mode && MODES[m.mode]) body.insertAdjacentHTML('afterbegin', `<span class="user-mode">${ico(MODES[m.mode].icon, 13)} ${esc(t(MODES[m.mode].label))}</span>`);
             enhanceCode(body);
             chatbox.appendChild(div);
             return div;
@@ -668,11 +671,11 @@ animate(render, seconds=6, music="epic")
             : st.status === 'queued' || st.status === 'running' ? (st.live || t('runRunning'))
                 : st.status === 'ok' ? t('runOk', ((st.ms || 0) / 1000).toFixed(1), nFiles)
                     : st.status === 'stopped' ? t('pyStopped') : t('runFail');
-        const icon = ['writing', 'queued', 'running'].includes(st.status) ? '<span class="spinner"></span>' : st.status === 'ok' ? '✓' : '✗';
+        const icon = ['writing', 'queued', 'running'].includes(st.status) ? '<span class="spinner"></span>' : st.status === 'ok' ? ico('check', 14) : ico('x', 14);
         const out = ((st.out || '') + (st.error ? (st.out ? '\n' : '') + st.error : '')).trim();
         const isSh = seg.lang === 'sh';
         const web = seg.lang === 'search' || seg.lang === 'fetch';
-        const term = { sh: '$ bash', python: '&gt;_ python', js: '{ } js', search: '🌐 web', fetch: '📄 web' }[seg.lang] || '&gt;_';
+        const term = { sh: ico('terminal', 12) + ' bash', python: ico('terminal', 12) + ' python', js: ico('code', 12) + ' js', search: ico('globe', 12) + ' web', fetch: ico('doc', 12) + ' web' }[seg.lang] || ico('terminal', 12);
         let label2 = label;
         if (web) {
             const q = seg.body.trim().split('\n')[0];
@@ -697,7 +700,7 @@ animate(render, seconds=6, music="epic")
             const media = mem.find(f => /^video\//.test(f.mime)) || mem.find(f => /^image\//.test(f.mime)) || mem.find(f => /\.(xlsx|csv|docx|pptx|pdf)$/i.test(f.name));
             if (media && st.status === 'ok') filesBox.appendChild(deriveBar(media.name, /^video\//.test(media.mime) ? 'video' : /^image\//.test(media.mime) ? 'image' : (media.name.split('.').pop() || '').toLowerCase()));
         } else if (nFiles && st.status === 'ok' && (seg.lang === 'python' || seg.lang === 'sh')) {
-            filesBox.innerHTML = `<div class="run-missing"><span>📁 ${esc(st.files.map(f => f.name).join(', '))}</span><button type="button" class="py-btn">↻ ${esc(t('runAgain'))}</button></div><div class="run-note">${esc(t('runNotSaved'))}</div>`;
+            filesBox.innerHTML = `<div class="run-missing"><span>${ico('folder', 14)} ${esc(st.files.map(f => f.name).join(', '))}</span><button type="button" class="py-btn">${ico('refresh', 12)} ${esc(t('runAgain'))}</button></div><div class="run-note">${esc(t('runNotSaved'))}</div>`;
             filesBox.querySelector('button').onclick = async () => {
                 if (!window.NexusPy) return;
                 filesBox.innerHTML = `<div class="run-note"><span class="spinner"></span> ${esc(t('runRunning'))}</div>`;
@@ -759,12 +762,12 @@ animate(render, seconds=6, music="epic")
         if (later || (st.status === 'ok' && !(st.files || []).length && !(mem && mem.length))) { el.hidden = true; return el; }
         if (busy) {
             const tx = mediaText(kind, st.live, st, m);
-            el.innerHTML = `<div class="media-ph ${kind}"><div class="media-ph-in"><span class="media-ico">${kind === 'video' ? '🎬' : '🎨'}</span><div class="media-title">${esc(tx.title)}<span class="media-dots"><i></i><i></i><i></i></span></div><div class="media-sub">${esc(tx.sub)}</div></div><div class="media-bar"><i style="${tx.pct == null ? '' : 'width:' + tx.pct + '%'}" class="${tx.pct == null ? 'indet' : ''}"></i></div></div>`;
+            el.innerHTML = `<div class="media-ph ${kind}"><div class="media-ph-in"><span class="media-ico">${ico(kind === 'video' ? 'film' : 'palette', 34)}</span><div class="media-title">${esc(tx.title)}<span class="media-dots"><i></i><i></i><i></i></span></div><div class="media-sub">${esc(tx.sub)}</div></div><div class="media-bar"><i style="${tx.pct == null ? '' : 'width:' + tx.pct + '%'}" class="${tx.pct == null ? 'indet' : ''}"></i></div></div>`;
             return el;
         }
         if (st.status === 'error' || st.status === 'stopped') {
             const tr = LANG.base === 'tr';
-            el.innerHTML = `<div class="media-fail">⚠️ ${esc(st.status === 'stopped' ? t('pyStopped') : tr ? (kind === 'video' ? 'Video oluşturulamadı' : 'Görsel oluşturulamadı') : 'Could not create the ' + kind)} <button type="button" class="py-btn media-more">${tr ? 'Ayrıntı' : 'Details'}</button></div><pre class="run-out" hidden>${esc(((st.out || '') + '\n' + (st.error || '')).trim().slice(-4000))}</pre>`;
+            el.innerHTML = `<div class="media-fail">${ico('alert', 16)} ${esc(st.status === 'stopped' ? t('pyStopped') : tr ? (kind === 'video' ? 'Video oluşturulamadı' : 'Görsel oluşturulamadı') : 'Could not create the ' + kind)} <button type="button" class="py-btn media-more">${tr ? 'Ayrıntı' : 'Details'}</button></div><pre class="run-out" hidden>${esc(((st.out || '') + '\n' + (st.error || '')).trim().slice(-4000))}</pre>`;
             el.querySelector('.media-more').onclick = () => { const p = el.querySelector('pre'); p.hidden = !p.hidden; };
             return el;
         }
@@ -775,7 +778,7 @@ animate(render, seconds=6, music="epic")
             if (media) filesBox.appendChild(deriveBar(media.name, /^video\//.test(media.mime) ? 'video' : 'image'));
         } else if ((st.files || []).length) {
             const tr = LANG.base === 'tr';
-            filesBox.innerHTML = `<div class="media-ph ${kind} gone"><div class="media-ph-in"><span class="media-ico">${kind === 'video' ? '🎬' : '🖼️'}</span><div class="media-sub">${tr ? 'Sayfa yenilendiği için dosya bellekte yok' : 'Not kept after reload'}</div><button type="button" class="py-btn">↻ ${esc(t('runAgain'))}</button></div></div>`;
+            filesBox.innerHTML = `<div class="media-ph ${kind} gone"><div class="media-ph-in"><span class="media-ico">${ico(kind === 'video' ? 'video' : 'image', 30)}</span><div class="media-sub">${tr ? 'Sayfa yenilendiği için dosya bellekte yok' : 'Not kept after reload'}</div><button type="button" class="py-btn">${ico('refresh', 12)} ${esc(t('runAgain'))}</button></div></div>`;
             filesBox.querySelector('button').onclick = async () => {
                 if (!window.NexusPy) return;
                 m.runs[i] = { ...st, status: 'running', live: '' }; m._live = true;
@@ -821,10 +824,10 @@ animate(render, seconds=6, music="epic")
         const el = document.createElement('div');
         el.className = 'app-card st-' + st.status; el.dataset.run = i;
         const busy = ['writing', 'queued', 'running'].includes(st.status);
-        const status = st.status === 'writing' ? t('appWriting', inf.lines) : busy ? t('appTesting') : st.status === 'ok' ? '✓ ' + t('appOk') : st.status === 'error' ? '⚠ ' + t('appErr') : t('pyStopped');
-        el.innerHTML = `<div class="app-ico">${busy ? '<span class="spinner"></span>' : seg.app === 'react' ? '⚛' : '⚡'}</div>
+        const status = st.status === 'writing' ? t('appWriting', inf.lines) : busy ? t('appTesting') : st.status === 'ok' ? t('appOk') : st.status === 'error' ? t('appErr') : t('pyStopped');
+        el.innerHTML = `<div class="app-ico">${busy ? '<span class="spinner"></span>' : seg.app === 'react' ? ico('atom', 18) : ico('zap', 18)}</div>
             <div class="app-meta"><div class="app-title"></div><div class="app-sub"></div></div>
-            ${seg.complete ? `<button type="button" class="doc-btn primary app-open">▶ <span>${esc(t('appOpen'))}</span></button>` : ''}
+            ${seg.complete ? `<button type="button" class="doc-btn primary app-open">${ico('play', 12)} <span>${esc(t('appOpen'))}</span></button>` : ''}
             ${st.status === 'error' && st.error ? `<pre class="run-out app-errs">${esc(String(st.error).slice(0, 1500))}</pre>` : ''}`;
         el.querySelector('.app-title').textContent = inf.title;
         el.querySelector('.app-sub').textContent = (seg.app === 'react' ? 'React' : seg.app === 'svg' ? 'SVG' : 'HTML') + ' · ' + t('linesN', inf.lines) + ' · ' + status;
@@ -840,7 +843,7 @@ animate(render, seconds=6, music="epic")
     function deriveBar(name, kind) {
         const opts = DERIVE[kind] || DERIVE.docx;
         const bar = document.createElement('div'); bar.className = 'derive-bar';
-        bar.innerHTML = `<span class="derive-t">✨ ${esc(t('deriveTitle'))}</span>` + opts.map(o => `<button type="button" data-o="${o}">${esc(t('d_' + o))}</button>`).join('');
+        bar.innerHTML = `<span class="derive-t">${ico('sparkles', 13)} ${esc(t('deriveTitle'))}</span>` + opts.map(o => `<button type="button" data-o="${o}">${esc(t('d_' + o))}</button>`).join('');
         bar.querySelectorAll('button').forEach(b => b.onclick = () => {
             const o = b.dataset.o;
             setMode(DERIVE_MODE[o], true);
@@ -883,14 +886,14 @@ animate(render, seconds=6, music="epic")
     function memoryChip(body) {
         const d = document.createElement('div'); d.className = 'mem-chip';
         const lines = parseMemoryLines(body);
-        d.innerHTML = `<span>🧠 ${esc(t('memSaved'))}</span><span class="mem-items">${esc(lines.join(' · ').slice(0, 220))}</span>`;
+        d.innerHTML = `<span>${ico('bookmark', 13)} ${esc(t('memSaved'))}</span><span class="mem-items">${esc(lines.join(' · ').slice(0, 220))}</span>`;
         return d;
     }
     function renderMemoryList() {
         const ul = $('memoryList'); if (!ul) return;
         const tg = $('memoryToggle'); if (tg) tg.checked = memoryOn();
         const items = getMemory();
-        ul.innerHTML = items.length ? items.map((x, i) => `<li><span></span><button type="button" data-i="${i}" title="${esc(t('del'))}">✕</button></li>`).join('') : `<li class="mem-empty">${esc(t('memEmpty'))}</li>`;
+        ul.innerHTML = items.length ? items.map((x, i) => `<li><span></span><button type="button" data-i="${i}" title="${esc(t('del'))}">${ico('x', 12)}</button></li>`).join('') : `<li class="mem-empty">${esc(t('memEmpty'))}</li>`;
         ul.querySelectorAll('li span').forEach((sp, i) => { sp.textContent = items[i]; });
         ul.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { const a = getMemory(); a.splice(+b.dataset.i, 1); setMemory(a); renderMemoryList(); });
     }
@@ -907,7 +910,7 @@ animate(render, seconds=6, music="epic")
         // AI image generation (rate-limited third-party service) was removed; old messages show a short note.
         const wrap = document.createElement('div');
         wrap.className = 'doc-card';
-        wrap.innerHTML = `<div class="doc-pending"><span>🖼️ ${esc(t('imgRemoved'))}</span></div>`;
+        wrap.innerHTML = `<div class="doc-pending"><span>${ico('image', 14)} ${esc(t('imgRemoved'))}</span></div>`;
         return wrap;
     }
 
@@ -948,7 +951,7 @@ animate(render, seconds=6, music="epic")
             const p = C.build(spec, tp, (stage, i, n, wait) => {
                 prog.classList.remove('err');
                 prog.textContent = stage === 'images' ? t('imagesProgress', i, n) : stage === 'wait' ? t('imagesProgress', i, n) + ' · ' + wait + 's' : t('building');
-            }).then(res => { cache.set(tp, res); building.delete(tp); prog.textContent = '✓ ' + t('ready') + ' — ' + res.filename; return res; })
+            }).then(res => { cache.set(tp, res); building.delete(tp); prog.textContent = t('ready') + ' — ' + res.filename; return res; })
               .catch(err => { building.delete(tp); prog.classList.add('err'); prog.textContent = t('docFailed') + ': ' + (err && err.message || err); throw err; });
             building.set(tp, p);
             return p;
@@ -1106,7 +1109,7 @@ animate(render, seconds=6, music="epic")
             const tag = document.createElement('span');
             tag.className = 'file-tag' + (f.status === 'error' ? ' file-tag-error' : '') + (f.status === 'loading' ? ' file-tag-loading' : '');
             tag.title = f.status === 'error' ? f.error : f.name;
-            const status = f.status === 'loading' ? '<span class="file-spin">⏳</span> ' : f.status === 'error' ? '⚠️ ' : '';
+            const status = f.status === 'loading' ? '<span class="spinner"></span> ' : f.status === 'error' ? ico('alert', 13) + ' ' : '';
             tag.innerHTML = `${f.isImage && f.thumb ? `<img class="file-thumb" src="${f.thumb}" alt="">` : ''}<span class="file-name-text">${status}${esc(f.name.length > 22 ? f.name.slice(0, 22) + '…' : f.name)}</span><span class="remove-file" role="button">×</span>`;
             tag.querySelector('.remove-file').onclick = () => { if (f.thumb) URL.revokeObjectURL(f.thumb); files.splice(i, 1); updateFilePreview(); };
             filePreviewArea.appendChild(tag);
@@ -1387,14 +1390,13 @@ animate(render, seconds=6, music="epic")
         const mode = activeMode;
         let content = text, display = text;
         if (files.length) {
-            display = '📎 ' + files.map(f => f.name).join(', ') + (text ? '\n\n' + text : '');
+            display = files.map(f => f.name).join(', ') + (text ? '\n\n' + text : '');
             const fileText = files.map(f => `--- ${f.name} ---\n${f.content.slice(0, FILE_CHAR_LIMIT)}${f.content.length > FILE_CHAR_LIMIT ? '\n…(truncated)' : ''}`).join('\n\n');
             content = `[ATTACHED FILES]\n${fileText}\n\n[USER REQUEST]\n${text || 'Analyse these files.'}`;
         }
         const rawUploads = window.NexusPy ? files.filter(f => f.file && f.status !== 'error').map(f => f.file) : [];
         if (rawUploads.length) content += `\n\n[These attached files are also in your terminal's working folder: ${rawUploads.map(f => f.name).join(', ')}]`;
-        if (mode) display = MODES[mode].icon + ' ' + display;
-        const userMsg = { role: 'user', content, display: display !== content ? display : null, ts: Date.now() };
+        const userMsg = { role: 'user', content, display: display !== content ? display : null, ts: Date.now(), mode: mode || undefined };
         messages.push(userMsg);
         renderMessage(userMsg, messages.length - 1);
         scrollToBottom(true);
@@ -1440,7 +1442,7 @@ animate(render, seconds=6, music="epic")
         const sid = sessionId();
         const ctx = { uploaded: false, rawUploads, sid, mode, request: text, reviews: 0 };
         const notes = [];
-        let docChecks = 0, appFixes = 0, parseRetries = 0, shrinkRetries = 0, waitRetries = 0, skipStream = false, autoRun = false, emptyRetry = false;
+        let docChecks = 0, appFixes = 0, parseRetries = 0, shrinkRetries = 0, waitRetries = 0, skipStream = false, autoRun = false, emptyRetry = false, noMedia = 0;
         PROMPT_CTX.mode = mode || ''; PROMPT_CTX.request = text || ''; PROMPT_CTX.scale = 1;
         const continueNote = () => { full += '\n\n'; body.insertAdjacentHTML('beforeend', `<span class="reasoning-note">${esc(t('thinking'))}</span>`); scrollToBottom(); };
         try {
@@ -1518,6 +1520,18 @@ animate(render, seconds=6, music="epic")
                         continue;
                     }
                 }
+                // image/video mode but no picture/video file exists (the model only claimed it) → make it really run the code
+                const madeMedia = assistant.runs.some(r => r.status === 'ok' && (r.files || []).some(f => /^(image|video)\//.test(f.mime || '') || /\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(f.name || '')));
+                if ((mode === 'visual' || mode === 'video') && !madeMedia && noMedia < 2) {
+                    noMedia++;
+                    const lastRun = splitBlocks(full, true).filter(x => x.kind === 'run' && x.complete).pop();
+                    full = lastRun ? full.slice(0, full.lastIndexOf(lastRun.raw) + lastRun.raw.length) : '';
+                    assistant.content = full;
+                    notes.push('[NEXUS] There is NO ' + (mode === 'video' ? 'video' : 'picture') + ' file yet: you did not run code that saved one (or it failed). Never say it is ready before a run result lists the file. Write the complete ```nexus-run Python script now (from nexus import *; ' + (mode === 'video' ? 'ai_images + slideshow' : 'ai_image + stack/text + save(img, "name.png")') + ') and end your message right after the block.');
+                    fillAssistantBody(body, { ...assistant, content: full }, messages.length, { final: false });
+                    continueNote();
+                    continue;
+                }
                 // finished: self-check of the newest document once
                 if (docChecks < 1 && C) {
                     const docSeg = splitBlocks(full, true).filter(x => x.kind === 'doc' && x.complete).pop();
@@ -1536,9 +1550,9 @@ animate(render, seconds=6, music="epic")
         } catch (err) {
             if (err.name !== 'AbortError') {
                 const msg = err.message === 'Failed to fetch' ? t('connError') : err.message;
-                if (err.friendly && !full) full = '⏳ ' + msg;
+                if (err.friendly && !full) full = msg;
                 else if (!full) full = t('apiError', msg.slice(0, 300));
-                else full += '\n\n> ⚠️ ' + msg.slice(0, 200);
+                else full += '\n\n> ' + msg.slice(0, 200);
             }
         } finally {
             if (raf) cancelAnimationFrame(raf);
