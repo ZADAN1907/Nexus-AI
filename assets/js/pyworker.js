@@ -83,13 +83,24 @@ def _fit(a, w, h):
     np = _np()
     return np.ascontiguousarray(np.asarray(Image.fromarray(a).resize((w, h))))
 
+class _Await:
+    """Result of vid.add()/close(): can be awaited, but works without await too."""
+    def __init__(self, p=None):
+        self.p = p
+    def __await__(self):
+        if self.p is not None:
+            return (yield from self.p.__await__())
+        return None
+
 class Video:
+    """MP4 writer. vid.add(frame) / vid.close() work with or without 'await'."""
     def __init__(self, name="video.mp4", fps=30, audio=None, sample_rate=44100, max_side=1920):
         self.name, self.fps = name, max(1, min(120, int(fps)))
         self.audio, self.sample_rate, self.max_side = audio, int(sample_rate), max_side
         self.vid, self.w, self.h, self.n, self.gif = None, None, None, 0, None
+        self._closed = None
 
-    async def _open(self, a):
+    def _open(self, a):
         h, w = a.shape[:2]
         s = min(1.0, self.max_side / max(w, h))
         self.w, self.h = int(w * s) // 2 * 2, int(h * s) // 2 * 2
@@ -104,18 +115,20 @@ class Video:
             elif au.shape[0] > au.shape[1]:
                 au = au.T
             audio = np.ascontiguousarray(au[:2])
-        res = await nexus_js.video_open(self.w, self.h, self.fps, self.name, audio, self.sample_rate)
-        if int(res) < 0:
-            self.gif = []
-            self.vid = -1
-        else:
-            self.vid = int(res)
+        if not nexus_js.can_encode():
+            print("[video] MP4 encoder unavailable in this browser, saving GIF instead")
+            self.gif, self.vid = [], -1
+            return
+        self.vid = int(nexus_js.video_open_sync(self.w, self.h, self.fps, self.name, audio, self.sample_rate))
 
-    async def add(self, frame, repeat=1):
+    def add(self, frame, repeat=1):
+        if self._closed is not None:
+            raise RuntimeError("video is already closed")
         a = _to_rgba(frame)
         if self.vid is None:
-            await self._open(a)
+            self._open(a)
         a = _fit(a, self.w, self.h)
+        last = None
         for _ in range(max(1, int(repeat))):
             if self.gif is not None:
                 if self.n % max(1, self.fps // 12) == 0 and len(self.gif) < 400:
@@ -125,19 +138,13 @@ class Video:
                         im = im.resize((640, int(im.height * 640 / im.width)))
                     self.gif.append(im)
             else:
-                try:
-                    await nexus_js.video_add(self.vid, a)
-                except Exception as e:
-                    if self.n == 0:
-                        print("[video] MP4 encoder unavailable, saving GIF instead:", e)
-                        self.gif = []
-                        continue
-                    raise
+                last = nexus_js.video_push(self.vid, a)
             self.n += 1
-            if self.n % 60 == 0:
+            if self.n % 30 == 0:
                 nexus_js.progress(f"🎬 {self.n} kare")
+        return _Await(last)
 
-    async def close(self):
+    async def _close(self):
         if self.vid is None:
             return None
         if self.gif is not None:
@@ -152,6 +159,30 @@ class Video:
         if self.audio is not None and not muxed:
             save_audio(self.audio, self.sample_rate, os.path.splitext(self.name)[0] + ".wav")
         return name
+
+    def close(self):
+        if self._closed is None:
+            self._closed = asyncio.ensure_future(self._close())
+            _pending.append(self._closed)
+        return self._closed
+
+def animate(render, seconds=8, fps=30, name="video.mp4", music=None, audio=None, sample_rate=44100):
+    """Render a whole video: render(t, s) -> image for every frame (t: 0→1, s: seconds).
+    music="calm"|"happy"|"epic"|"tech"|"sad" adds generated background music. Works with or without await."""
+    if music and audio is None:
+        try:
+            from nexus_art import music as _music
+            audio = _music(seconds, music, sample_rate)
+        except Exception as e:
+            print("[music]", e)
+    total = max(1, int(round(seconds * fps)))
+    vid = Video(name, fps=fps, audio=audio, sample_rate=sample_rate)
+    for i in range(total):
+        s = i / fps
+        vid.add(render(i / max(1, total - 1), s))
+        if i % fps == 0:
+            nexus_js.progress(f"🎬 {i}/{total} kare")
+    return vid.close()
 
 def save_video(frames, fps=30, name="video.mp4", audio=None, sample_rate=44100):
     async def run():
@@ -194,6 +225,11 @@ def font(size=32, bold=False):
 
 def progress(text):
     nexus_js.progress(str(text))
+
+try:
+    from nexus_art import *   # design helpers: canvas, text, gradient, glow, particles, ease, fade, music ...
+except Exception as _e:
+    print("[nexus] design helpers unavailable:", _e)
 
 async def _drain():
     while _pending:
@@ -327,15 +363,40 @@ async function videoOpen(w, h, fps, name, audio, sampleRate) {
   }
 }
 
-async function videoAdd(id, frame) {
+// Synchronous open/push: frames are posted to the page immediately (the page encodes them in order),
+// so Video.add() works even when the model forgets 'await'. Awaiting the returned promise gives back-pressure.
+let vidSeq = 0;
+const vidFailed = new Map();
+function videoOpenSync(w, h, fps, name, audio, sampleRate) {
+  let channels = null;
+  if (audio) {
+    try {
+      const au = audio.toJs ? audio.toJs() : audio;
+      channels = Array.from(au, ch => Float32Array.from(ch));
+      if (!channels.length || !channels[0].length) channels = null;
+    } catch (e) { channels = null; }
+  }
+  const id = ++vidSeq;
+  rpc('video_open', { id, w, h, fps, name: String(name || 'video.mp4'), channels, sampleRate }, channels ? channels.map(c => c.buffer) : [])
+    .then(r => { if (r === -1) vidFailed.set(id, 'MP4 encoder unavailable'); })
+    .catch(e => vidFailed.set(id, String(e && e.message || e)));
+  return id;
+}
+function videoPush(id, frame) {
+  if (vidFailed.has(id)) return null;
   const buf = frame.getBuffer('u8');
   let copy;
   try { copy = buf.data.slice().buffer; } finally { buf.release(); }
-  await rpc('video_frame', { id, buf: copy }, [copy]);
+  const p = rpc('video_frame', { id, buf: copy }, [copy]);
+  p.catch(e => { if (!vidFailed.has(id)) vidFailed.set(id, String(e && e.message || e)); });
+  return p.catch(() => null);
 }
+async function videoAdd(id, frame) { return videoPush(id, frame); }
 
 async function videoClose(id) {
-  const res = await rpc('video_close', { id });
+  let res = null;
+  try { res = await rpc('video_close', { id }); } catch (e) { vidFailed.set(id, vidFailed.get(id) || String(e && e.message || e)); }
+  if (vidFailed.has(id)) post({ type: 'stderr', id: currentId, text: '[video] ' + vidFailed.get(id) + '\n' });
   if (!res) return null;
   py.FS.writeFile(res.name, new Uint8Array(res.bytes));
   return py.toPy([res.name, !!res.audio]);
@@ -352,6 +413,9 @@ async function init() {
     progress: t => status(String(t)),
     video_open: (w, h, fps, name, audio, sr) => videoOpen(w, h, fps, name, audio, sr),
     video_add: (id, frame) => videoAdd(id, frame),
+    video_open_sync: (w, h, fps, name, audio, sr) => videoOpenSync(w, h, fps, name, audio, sr),
+    video_push: (id, frame) => videoPush(id, frame),
+    can_encode: () => typeof VideoEncoder !== 'undefined',
     video_close: id => videoClose(id)
   });
   py.FS.mkdirTree('/nexuslib');
@@ -361,6 +425,10 @@ async function init() {
     const r = await fetch(new URL('../py/nexus_shell.py?v=4.0', self.location.href));
     if (r.ok) py.FS.writeFile('/nexuslib/nexus_shell.py', await r.text());
   } catch (e) { /* shell unavailable: python still works */ }
+  try {
+    const r = await fetch(new URL('../py/nexus_art.py?v=4.2', self.location.href));
+    if (r.ok) py.FS.writeFile('/nexuslib/nexus_art.py', await r.text());
+  } catch (e) { /* design helpers unavailable */ }
   py.FS.mkdirTree('/out/term');
   py.runPython(SETUP_PY);
   termNS = py.toPy({ __name__: '__main__' });

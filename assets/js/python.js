@@ -4,7 +4,7 @@
     const I18N = window.NexusI18n;
     const t = (k, ...a) => I18N.t(k, ...a);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const WORKER_URL = 'assets/js/pyworker.js?v=4.0';
+    const WORKER_URL = 'assets/js/pyworker.js?v=4.2';
 
     // ------------------------------------------------------------ anti-spam (sliding window, survives reloads)
     const RATE_KEY = 'nexus_rate';
@@ -60,7 +60,7 @@
     }
 
     const RPC = {
-        async video_open({ w, h, fps, name, channels, sampleRate }) {
+        async video_open({ id: wantId, w, h, fps, name, channels, sampleRate }) {
             if (typeof VideoEncoder === 'undefined') return -1;
             const M = await loadMb();
             const pick = async Fmt => {
@@ -94,7 +94,7 @@
             }
             await output.start();
             if (audioSrc) await audioSrc.add(abuf);
-            const id = ++encSeq;
+            const id = wantId || ++encSeq;
             const base = String(name || 'video').split('/').pop().replace(/\.[a-z0-9]+$/i, '').replace(/[^\w.\- çğıöşüÇĞİÖŞÜ]+/g, '_') || 'video';
             encoders.set(id, { output, source, ctx, w, h, fps, n: 0, name: base + '.' + ext, audio: !!audioSrc });
             return id;
@@ -117,7 +117,9 @@
         }
     };
 
-    async function handleRpc(msg) {
+    let rpcChain = Promise.resolve();
+    function handleRpc(msg) { rpcChain = rpcChain.then(() => runRpc(msg)); return rpcChain; }
+    async function runRpc(msg) {
         const target = worker;
         try {
             const fn = RPC[msg.method];
