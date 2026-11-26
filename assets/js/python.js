@@ -4,7 +4,7 @@
     const I18N = window.NexusI18n;
     const t = (k, ...a) => I18N.t(k, ...a);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const WORKER_URL = 'assets/js/pyworker.js?v=5.1';
+    const WORKER_URL = 'assets/js/pyworker.js?v=5.2';
 
     // ------------------------------------------------------------ anti-spam (sliding window, survives reloads)
     const RATE_KEY = 'nexus_rate';
@@ -61,7 +61,7 @@
 
     // On-device AI images (SD-Turbo on WebGPU) — free and unlimited. The model runs in its own worker
     // (no page freezes) and the worker is closed after a few idle minutes, which frees all its RAM/VRAM.
-    const AIWORKER_URL = new URL('assets/js/aiworker.js?v=5.1', location.href).href;
+    const AIWORKER_URL = new URL('assets/js/aiworker.js?v=5.2', location.href).href;
     const AI_IDLE_MS = 3 * 60 * 1000;
     let aiW = null, aiSeq = 0, aiIdle = 0;
     const aiJobs = new Map();

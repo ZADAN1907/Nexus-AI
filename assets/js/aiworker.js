@@ -1,6 +1,6 @@
 // Nexus AI — runs the on-device image model (aiimage.js) in its own thread, so the page never freezes.
 // The page terminates this worker when it has been idle for a while, which frees all RAM / GPU memory.
-import * as M from './aiimage.js?v=5.1';
+import * as M from './aiimage.js?v=5.2';
 
 self.onmessage = async e => {
     const { id, op, args } = e.data || {};

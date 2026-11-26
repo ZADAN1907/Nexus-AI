@@ -351,10 +351,10 @@ def cinematic(images, titles=None, seconds=None, fps=24, size=(1280, 720), music
     arrs, depths = [], []
     for im, g in zip(images, src):
         dd = getattr(im, "_nx_depth", None)
-        arrs.append(np.asarray(g.convert("RGB"), np.uint8))
+        arrs.append(g.convert("RGB"))
         if dd is not None and parallax:
             dimg = Image.fromarray((np.asarray(dd, np.float32) * 255).astype(np.uint8), "L")
-            depths.append(np.asarray(_cover(dimg, g.width, g.height), np.float32) / 255.0)
+            depths.append(np.asarray(_cover(dimg, g.width // 2, g.height // 2), np.float32) / 255.0)
         else:
             depths.append(None)
     plan = []
@@ -683,48 +683,47 @@ def _mix_voice(music_arr, voice, sample_rate=44100, start=0.6):
     peak = float(np.abs(out).max()) or 1.0
     return out / max(1.0, peak)
 
-def _pshot(A, D, t, W, H, z0, z1, f0, f1, amt=0.0, _grid={}):
-    """Camera shot with 2.5D depth parallax (bilinear). A: HxWx3 uint8 source, D: HxW float depth (1 = near).
-    Like _shot (zoom z0→z1, centre f0→f1) but near pixels move and grow more than far ones."""
+def _pshot(A, D, t, W, H, z0, z1, f0, f1, amt=0.0, cells=(64, 36)):
+    """Camera shot with 2.5D depth parallax. A: source PIL RGB image, D: HxW float depth (1 = near) or None.
+    Like _shot (zoom z0→z1, centre f0→f1) but near parts move and grow more than the background.
+    The warp is a fine mesh (PIL MESH transform, bilinear, C speed)."""
     from nexus_art import ease
+    from PIL import Image
     np = _np()
     k = ease(t, "in_out")
-    ih, iw = A.shape[:2]
+    iw, ih = A.size
     z = z0 + (z1 - z0) * k
     sc = min(iw / W, ih / H) / z
     cw, ch = W * sc, H * sc
     cx = min(max((f0[0] + (f1[0] - f0[0]) * k) * iw, cw / 2), iw - cw / 2)
     cy = min(max((f0[1] + (f1[1] - f0[1]) * k) * ih, ch / 2), ih - ch / 2)
-    key = (W, H)
-    if key not in _grid:
-        _grid.clear()
-        _grid[key] = (np.arange(W, dtype=np.float32) - W / 2, np.arange(H, dtype=np.float32) - H / 2)
-    gx, gy = _grid[key]
-    u = gx[None, :] * sc
-    v = gy[:, None] * sc
-    bx = np.clip(cx + u, 0, iw - 1); by = np.clip(cy + v, 0, ih - 1)
-    if amt and D is not None:
-        dirx = (f1[0] - f0[0]) * iw; diry = (f1[1] - f0[1]) * ih
-        nrm = max(1e-6, (dirx * dirx + diry * diry) ** 0.5)
-        dirx, diry = (dirx / nrm, diry / nrm) if nrm > 1 else (0.0, 0.0)
-        mx, my = amt * cw * 0.05 * dirx * (k - 0.5) * 2, amt * cw * 0.05 * diry * (k - 0.5) * 2
-        g = amt * 0.16 * (k - 0.5) * (1 if z1 >= z0 else -1)
-        sx, sy = bx, by
-        for _ in range(2):   # fixed-point backward warp: look up depth where the pixel really comes from
-            d = D[np.clip(sy, 0, ih - 1).astype(np.int32), np.clip(sx, 0, iw - 1).astype(np.int32)] - 0.5
-            grow = 1 - g * d
-            sx = cx + u * grow - mx * d
-            sy = cy + v * grow - my * d
-    else:
-        sx, sy = bx, by
-    sx = np.clip(sx, 0, iw - 1.001); sy = np.clip(sy, 0, ih - 1.001)
-    x0 = sx.astype(np.int32); y0 = sy.astype(np.int32)
-    fx = (sx - x0)[..., None]; fy = (sy - y0)[..., None]
-    a = A[y0, x0].astype(np.float32); b = A[y0, x0 + 1].astype(np.float32)
-    c = A[y0 + 1, x0].astype(np.float32); e = A[y0 + 1, x0 + 1].astype(np.float32)
-    top = a + (b - a) * fx; bot = c + (e - c) * fx
-    from PIL import Image
-    return Image.fromarray((top + (bot - top) * fy).astype(np.uint8), "RGB").convert("RGBA")
+    if not amt or D is None:
+        return A.resize((W, H), Image.BILINEAR, box=(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2)).convert("RGBA")
+    nx, ny = cells
+    gx = np.linspace(0, W, nx + 1, dtype=np.float32); gy = np.linspace(0, H, ny + 1, dtype=np.float32)
+    u = (gx[None, :] - W / 2) * sc
+    v = (gy[:, None] - H / 2) * sc
+    dirx = (f1[0] - f0[0]) * iw; diry = (f1[1] - f0[1]) * ih
+    nrm = (dirx * dirx + diry * diry) ** 0.5
+    dirx, diry = (dirx / nrm, diry / nrm) if nrm > 1 else (0.0, 0.0)
+    mx, my = amt * cw * 0.05 * dirx * (k - 0.5) * 2, amt * cw * 0.05 * diry * (k - 0.5) * 2
+    g = amt * 0.16 * (k - 0.5) * (1 if z1 >= z0 else -1)
+    dh, dw = D.shape
+    sx = cx + u + 0 * v; sy = cy + v + 0 * u
+    for _ in range(4):   # damped fixed-point backward warp: depth where each vertex really comes from
+        d = D[np.clip(sy * dh / ih, 0, dh - 1).astype(np.int32), np.clip(sx * dw / iw, 0, dw - 1).astype(np.int32)] - 0.5
+        grow = 1 - g * d
+        sx = 0.5 * sx + 0.5 * (cx + u * grow - mx * d)
+        sy = 0.5 * sy + 0.5 * (cy + v * grow - my * d)
+    sx = np.clip(sx, 0, iw - 1); sy = np.clip(sy, 0, ih - 1)
+    mesh = []
+    for j in range(ny):
+        y0, y1 = int(gy[j]), int(gy[j + 1])
+        for i in range(nx):
+            mesh.append(((int(gx[i]), y0, int(gx[i + 1]), y1),
+                         (float(sx[j, i]), float(sy[j, i]), float(sx[j + 1, i]), float(sy[j + 1, i]),
+                          float(sx[j + 1, i + 1]), float(sy[j + 1, i + 1]), float(sx[j, i + 1]), float(sy[j, i + 1]))))
+    return A.transform((W, H), Image.MESH, mesh, Image.BILINEAR).convert("RGBA")
 
 async def _depth_arrays(images, size):
     """Depth (0 far … 1 near, smoothed) for each picture, or None when the depth model is unavailable."""
@@ -735,7 +734,7 @@ async def _depth_arrays(images, size):
         try:
             nexus_js.progress(f"Derinlik {i + 1}/{len(images)}")
             d = await depth_map(im)
-            d = d.resize(size, Image.BILINEAR).filter(ImageFilter.GaussianBlur(max(2, size[0] // 300)))
+            d = d.resize(size, Image.BILINEAR).filter(ImageFilter.GaussianBlur(max(2, size[0] // 120)))
             a = np.asarray(d, np.float32) / 255.0
             lo, hi = np.percentile(a, 2), np.percentile(a, 98)
             out.append(np.clip((a - lo) / max(1e-3, hi - lo), 0, 1))
@@ -755,8 +754,8 @@ async def animate_image(image, seconds=6, motion="push", fps=24, size=(1280, 720
     src = _cover(_load(image).convert("RGB"), int(W * 1.35), int(H * 1.35))
     if look:
         src = grade(src, look).convert("RGB")
-    A = np.asarray(src, np.uint8)
-    D = (await _depth_arrays([src], (A.shape[1], A.shape[0])))[0] if depth else None
+    A = src
+    D = (await _depth_arrays([src], (max(64, src.width // 2), max(64, src.height // 2))))[0] if depth else None
     M = {"push": (1.0, 1.22, (0.5, 0.5), (0.5, 0.47)), "pull": (1.22, 1.0, (0.5, 0.47), (0.5, 0.5)),
          "pan_left": (1.12, 1.16, (0.62, 0.5), (0.38, 0.5)), "pan_right": (1.12, 1.16, (0.38, 0.5), (0.62, 0.5)),
          "rise": (1.12, 1.18, (0.5, 0.62), (0.5, 0.4)), "orbit": (1.1, 1.2, (0.4, 0.55), (0.6, 0.45))}

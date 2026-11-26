@@ -105,6 +105,33 @@ const ALPHAS = (() => {
 })();
 const sigmaAt = t => Math.sqrt((1 - ALPHAS[t]) / ALPHAS[t]);
 
+// the VAE encoder of this export takes / returns float16
+const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+function toHalf(v) {
+    f32[0] = v; const x = u32[0];
+    const sign = (x >>> 16) & 0x8000; let e = ((x >>> 23) & 0xff) - 127 + 15; let m = x & 0x7fffff;
+    if (e <= 0) { if (e < -10) return sign; m = (m | 0x800000) >> (1 - e); return sign | ((m + 0x1000) >> 13); }
+    if (e >= 31) return sign | 0x7c00;
+    return sign | (e << 10) | ((m + 0x1000) >> 13);
+}
+function fromHalf(h) {
+    const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, m = h & 0x3ff;
+    if (e === 0) return s * m * 5.960464477539063e-8;
+    if (e === 31) return m ? NaN : s * Infinity;
+    return s * (1 + m / 1024) * Math.pow(2, e - 15);
+}
+function tensorIn(ort, session, name, data, dims) {
+    let type = 'float32';
+    try { const meta = session.inputMetadata && (Array.isArray(session.inputMetadata) ? session.inputMetadata.find(m => m.name === name) : session.inputMetadata[name]); if (meta && /16/.test(String(meta.type))) type = 'float16'; } catch (e) { }
+    if (type === 'float16') { const h = new Uint16Array(data.length); for (let i = 0; i < data.length; i++) h[i] = toHalf(data[i]); return new ort.Tensor('float16', h, dims); }
+    return new ort.Tensor('float32', data, dims);
+}
+function tensorOut(t) {
+    const d = t.data;
+    if (t.type === 'float16') { if (typeof Float16Array !== 'undefined' && d instanceof Float16Array) return Float32Array.from(d); const o = new Float32Array(d.length); for (let i = 0; i < d.length; i++) o[i] = fromHalf(d[i]); return o; }
+    return d;
+}
+
 async function imageToTensor(bytes, w, h) {
     const bmp = await createImageBitmap(new Blob([bytes]));
     const cv = new OffscreenCanvas(w, h);
@@ -158,8 +185,14 @@ export function generate({ prompt, width = 512, height = 512, seed, init = null,
             t = Math.max(1, Math.min(999, Math.round(999 * st)));
             sigma = t === 999 ? 14.6146 : sigmaAt(t);
             const pix = await imageToTensor(init, w, h);
-            const eo = await enc0.run({ sample: new ort.Tensor('float32', pix, [1, 3, h, w]) });
-            const z = (eo.latent_sample || Object.values(eo)[0]).data;
+            let eo;
+            try { eo = await enc0.run({ sample: tensorIn(ort, enc0, 'sample', pix, [1, 3, h, w]) }); }
+            catch (err) {   // metadata not available in this ORT build: retry with the other precision
+                if (!/data type/i.test(String(err && err.message))) throw err;
+                const hpix = new Uint16Array(pix.length); for (let i = 0; i < pix.length; i++) hpix[i] = toHalf(pix[i]);
+                eo = await enc0.run({ sample: new ort.Tensor('float16', hpix, [1, 3, h, w]) });
+            }
+            const z = tensorOut(eo.latent_sample || Object.values(eo)[0]);
             for (let i = 0; i < n; i++) lat[i] = z[i] * vaeScale + gauss() * sigma;
         } else {
             for (let i = 0; i < n; i++) lat[i] = gauss() * sigma;
