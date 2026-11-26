@@ -439,6 +439,11 @@ async function init() {
 async function ensurePackages(code) {
   const imports = py.pyodide_py.code.find_imports(code).toJs();
   if (!imports.length) return imports;
+  // the nexus design kit draws with Pillow + numpy and uses matplotlib's fonts
+  if (imports.includes('nexus')) {
+    status('📦 numpy, Pillow, matplotlib');
+    try { await py.loadPackage(['numpy', 'pillow', 'matplotlib'], { messageCallback: () => {}, errorCallback: () => {} }); } catch (e) { }
+  }
   await py.loadPackagesFromImports(code, { messageCallback: m => { if (/^Loading /.test(m)) status('📦 ' + m.replace(/^Loading /, '').slice(0, 80)); }, errorCallback: () => {} });
   const missing = py.globals.get('_nx_missing')(py.toPy(imports)).toJs().filter(n => n !== 'nexus' && n !== 'nexus_js' && n !== 'js' && n !== 'pyodide');
   if (missing.length) {
