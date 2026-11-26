@@ -272,6 +272,26 @@ def _nx_patch_pil():
                 n += 1
             self.save(f"gorsel_{n}.png")
         Image.Image.show = _show
+        # Pillow 10 removed textsize/getsize/ANTIALIAS; models still write them, so keep them working
+        from PIL import ImageDraw, ImageFont
+        if not hasattr(ImageDraw.ImageDraw, 'textsize'):
+            def _textsize(self, text, font=None, *a, **k):
+                l, t, r, b = self.textbbox((0, 0), text, font=font, *a, **k)
+                return (r - l, b - t)
+            ImageDraw.ImageDraw.textsize = _textsize
+        if not hasattr(ImageDraw.ImageDraw, 'multiline_textsize'):
+            def _mtextsize(self, text, font=None, *a, **k):
+                l, t, r, b = self.multiline_textbbox((0, 0), text, font=font, *a, **k)
+                return (r - l, b - t)
+            ImageDraw.ImageDraw.multiline_textsize = _mtextsize
+        for _cls in (ImageFont.FreeTypeFont, ImageFont.ImageFont):
+            if not hasattr(_cls, 'getsize'):
+                def _getsize(self, text, *a, **k):
+                    l, t, r, b = self.getbbox(text, *a, **k)
+                    return (r - l, b - t)
+                _cls.getsize = _getsize
+        if not hasattr(Image, 'ANTIALIAS'):
+            Image.ANTIALIAS = Image.LANCZOS
     except Exception:
         pass
 `;

@@ -230,7 +230,9 @@ YOUR TERMINAL (a private Python 3.13 sandbox that YOU control, like a code inter
 - Variables, files and the current directory (cd) persist between runs in this chat. Available: numpy, pandas, matplotlib, Pillow (PIL), scipy, sympy, scikit-learn, networkx, openpyxl and pure-Python pip packages (imports are installed automatically). No internet except the helpers below.
 - Helpers (module \`nexus\`): \`vid = nexus.Video("name.mp4", fps=30, audio=None, sample_rate=44100)\`, then \`await vid.add(frame)\` for every frame (numpy HxWx3 uint8, PIL.Image or matplotlib Figure) and \`await vid.close()\` → real MP4 (H.264). \`nexus.save_video(frames, fps=30, name="video.mp4", audio=samples)\`. \`nexus.save_audio(samples, 44100, "sound.wav")\`. \`nexus.font(size, bold=False)\` → TrueType font with Turkish/Unicode support for PIL. \`nexus.fig_to_array(fig)\`. Matplotlib figures and \`img.show()\` are saved automatically. Top-level \`await\` works. print() short progress lines.
 - Video rules: 1280x720 or smaller, 24–30 fps, ≤ 20 s; draw frames with numpy/PIL/matplotlib (never ffmpeg, cv2, moviepy or FuncAnimation.save); smooth eased motion; readable titles.
-- Keep each run focused; prefer one complete script over many tiny runs.` + memoryPrompt();
+- Keep each run focused; prefer one complete script over many tiny runs.
+- Pillow is version 10+: measure text with draw.textbbox((0,0), text, font=font) or font.getbbox(text) (textsize/getsize are deprecated); use Image.LANCZOS.
+- You have NO built-in tools (no "python", "browser" or function calls). The ONLY way to run anything is writing the fenced nexus-* blocks described above as plain text in your answer.` + memoryPrompt();
     }
     const MODE_NOTE = {
         doc: 'DOCUMENT MODE is on: answer this request with ONE nexus-doc block (a real file), never with plain text. Pick the best format yourself: slides/presentation/sunum/deck → "pptx"; spreadsheet, table, budget, list of records, schedule, calculations → "xlsx"; if the user explicitly says PDF → "pdf"; anything else (report, essay, article, letter, petition, CV, proposal, plan, guide, contract, notes…) → "docx". If the user names a format, use it. Make the content complete, specific, well structured and professional. If the message is only a follow-up change, output the full updated document.',
@@ -1321,7 +1323,7 @@ YOUR TERMINAL (a private Python 3.13 sandbox that YOU control, like a code inter
         const sid = sessionId();
         const ctx = { uploaded: false, rawUploads, sid, mode, request: text, reviews: 0 };
         const notes = [];
-        let docChecks = 0, appFixes = 0;
+        let docChecks = 0, appFixes = 0, parseRetries = 0;
         const continueNote = () => { full += '\n\n'; body.insertAdjacentHTML('beforeend', `<span class="reasoning-note">${esc(t('thinking'))}</span>`); scrollToBottom(); };
         try {
             // Agent loop: the model uses tools (terminal, JavaScript, web search, page reading, live apps),
@@ -1329,7 +1331,20 @@ YOUR TERMINAL (a private Python 3.13 sandbox that YOU control, like a code inter
             for (let round = 0; round < 24; round++) {
                 abortCtl = new AbortController();
                 const apiMessages = buildApiMessages(extra, round ? { ...assistant, content: full } : null, notes.splice(0));
-                await streamRound(apiMessages, M, mode, delta => { full += delta; if (!raf) raf = requestAnimationFrame(paint); });
+                try {
+                    await streamRound(apiMessages, M, mode, delta => { full += delta; if (!raf) raf = requestAnimationFrame(paint); });
+                } catch (e) {
+                    if (!e.parseFail || parseRetries >= 3 || agentStopped) throw e;
+                    parseRetries++;
+                    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+                    const code = codeFromFailed(e.failed);
+                    if (code) full += (full && !/\n$/.test(full) ? '\n\n' : '') + '```nexus-run\n' + code + '\n```';
+                    else {
+                        notes.push('[NEXUS] Your last output was rejected (format error). Built-in tools such as python or browser do NOT exist here — never call them. To run code, write a ```nexus-run (or ```nexus-sh / ```nexus-search …) block in your normal answer text. Continue now.');
+                        assistant.content = full;
+                        continue;
+                    }
+                }
                 if (raf) { cancelAnimationFrame(raf); raf = 0; }
                 if (agentStopped) break;
                 const toolSegs = splitBlocks(full, true).filter(x => x.kind === 'run' && x.complete);
@@ -1456,6 +1471,29 @@ YOUR TERMINAL (a private Python 3.13 sandbox that YOU control, like a code inter
         r.ms = Math.round(performance.now() - t0);
         refreshRunCard(body, assistant, i); scrollToBottom();
     }
+    // Groq rejects a reply when gpt-oss tries to call one of its built-in tools (python, browser):
+    // "Parsing failed … failed_generation". Mark these so the agent loop can recover.
+    function toStreamError(e) {
+        const msg = String(e.message || e.error || 'error');
+        const err = new Error(msg);
+        if (/parsing failed|output_parse_failed|failed_generation|tool_use_failed|could not be parsed/i.test(msg + ' ' + (e.code || '') + ' ' + (e.type || ''))) {
+            err.parseFail = true;
+            err.failed = typeof e.failed_generation === 'string' ? e.failed_generation : '';
+        }
+        return err;
+    }
+    // Pull runnable Python out of a rejected built-in "python" tool call.
+    function codeFromFailed(fg) {
+        if (!fg) return '';
+        let s = String(fg);
+        const m = s.match(/<\|message\|>([\s\S]*?)(<\|call\|>|<\|end\|>|$)/);
+        if (m && /to=python|python/i.test(s.slice(0, m.index + 40))) s = m[1];
+        try { const j = JSON.parse(s); s = j.code || j.input || j.script || (j.arguments && (j.arguments.code || j.arguments.input)) || s; } catch (e) { }
+        s = String(s).replace(/^```\w*\n?|```\s*$/g, '').trim();
+        if (/```/.test(s) || s.length < 8) return '';
+        if (/^[{\[]/.test(s)) return '';
+        return /(^|\n)\s*(import |from |def |print\(|for |await |[a-z_]\w* *=)/.test(s) ? s : '';
+    }
     async function streamRound(apiMessages, M, mode, onDelta) {
         const res = await fetch(API_BASE + '/api/chat', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abortCtl.signal,
@@ -1468,8 +1506,9 @@ YOUR TERMINAL (a private Python 3.13 sandbox that YOU control, like a code inter
         }
         if (!res.ok || !res.body) {
             let msg = 'HTTP ' + res.status;
-            try { const j = await res.json(); msg = j.error && (j.error.message || j.error) || msg; if (typeof msg !== 'string') msg = JSON.stringify(msg); } catch (e) {}
-            throw new Error(msg);
+            let err = null;
+            try { const j = await res.json(); if (j.error && typeof j.error === 'object') err = toStreamError(j.error); msg = j.error && (j.error.message || j.error) || msg; if (typeof msg !== 'string') msg = JSON.stringify(msg); } catch (e) {}
+            throw err || new Error(msg);
         }
         const reader = res.body.getReader(); const decoder = new TextDecoder();
         let buffer = '';
@@ -1483,7 +1522,7 @@ YOUR TERMINAL (a private Python 3.13 sandbox that YOU control, like a code inter
                 const data = line.slice(5).trim();
                 if (!data || data === '[DONE]') continue;
                 let json; try { json = JSON.parse(data); } catch (e) { continue; }
-                if (json.error) throw new Error(json.error.message || String(json.error));
+                if (json.error) throw toStreamError(json.error);
                 const delta = json.choices && json.choices[0] && json.choices[0].delta;
                 if (delta && delta.content) onDelta(delta.content);
             }
