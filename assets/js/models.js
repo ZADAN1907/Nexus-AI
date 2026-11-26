@@ -21,13 +21,9 @@
         { id: 'tts.system', kind: 'tts', name: 'Tarayıcı sesi', caps: ['tts'], langs: ['*'], runtime: 'system', size: '—', license: 'İşletim sistemi', cost: 'Ücretsiz', priority: 90 },
         // ------------------------------------------------------------------ images (on device)
         { id: 'image.sd-turbo', kind: 'image', name: 'SD-Turbo', caps: ['text2img', 'img2img', 'edit', 'photo', 'art', 'anime'], runtime: 'webgpu', size: '≈2.5 GB (bir kez)', license: 'Stability AI Community', repo: 'https://huggingface.co/stabilityai/sd-turbo', cost: 'Ücretsiz, sınırsız (cihazda); yıllık geliri 1 milyon $ üzeri ticari kullanım için lisans gerekir', priority: 10 },
-        { id: 'image.depth', kind: 'image', name: 'Depth Anything V2 Small', caps: ['depth', 'img2video'], runtime: 'webgpu', size: '≈50 MB (bir kez)', license: 'Apache-2.0', repo: 'https://github.com/DepthAnything/Depth-Anything-V2', cost: 'Ücretsiz, sınırsız (cihazda)', priority: 10 },
+        { id: 'image.depth', kind: 'image', name: 'Depth Anything V2 Small', caps: ['depth'], runtime: 'webgpu', size: '≈50 MB (bir kez)', license: 'Apache-2.0', repo: 'https://github.com/DepthAnything/Depth-Anything-V2', cost: 'Ücretsiz, sınırsız (cihazda)', priority: 10 },
         { id: 'image.rmbg', kind: 'image', name: 'MODNet (arka plan silme)', caps: ['rmbg'], runtime: 'webgpu', size: '≈25 MB (bir kez)', license: 'Apache-2.0', repo: 'https://github.com/ZHKKKe/MODNet', cost: 'Ücretsiz, sınırsız (cihazda)', priority: 10 },
-        { id: 'image.design', kind: 'image', name: 'Nexus tasarım kiti (Python)', caps: ['text2img', 'graphics', 'text'], runtime: 'wasm', size: '—', license: 'MIT', cost: 'Ücretsiz', priority: 80 },
-        // ------------------------------------------------------------------ video (on device)
-        { id: 'video.cinematic', kind: 'video', name: 'AI sahneler + sinematik kurgu', caps: ['text2video', 'img2video'], runtime: 'webgpu', size: '—', license: 'MIT', cost: 'Ücretsiz, sınırsız (cihazda)', priority: 10 },
-        { id: 'video.parallax', kind: 'video', name: '2.5D derinlik hareketi', caps: ['img2video', 'motion'], runtime: 'webgpu', size: '≈50 MB', license: 'Apache-2.0', cost: 'Ücretsiz, sınırsız (cihazda)', priority: 20 },
-        { id: 'video.animate', kind: 'video', name: 'Hareketli grafik (Python)', caps: ['text2video', 'motion-graphics'], runtime: 'wasm', size: '—', license: 'MIT', cost: 'Ücretsiz', priority: 80 }
+        { id: 'image.design', kind: 'image', name: 'Nexus tasarım kiti (Python)', caps: ['text2img', 'graphics', 'text'], runtime: 'wasm', size: '—', license: 'MIT', cost: 'Ücretsiz', priority: 80 }
     ];
 
     function prefs() { try { return JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch (e) { return {}; } }
@@ -54,7 +50,7 @@
     }
 
     const LABEL = { idle: 'beklemede', loading: 'yükleniyor', ready: 'hazır', running: 'çalışıyor', error: 'hata', unavailable: 'bu cihazda yok' };
-    const KIND = { llm: 'Dil modelleri', tts: 'Ses', image: 'Görsel', video: 'Video' };
+    const KIND = { llm: 'Dil modelleri', tts: 'Ses', image: 'Görsel' };
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     function renderPanel(el) {
         if (!el) return;

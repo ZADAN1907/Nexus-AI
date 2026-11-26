@@ -61,7 +61,7 @@
 
     // On-device AI images (SD-Turbo on WebGPU) — free and unlimited. The model runs in its own worker
     // (no page freezes) and the worker is closed after a few idle minutes, which frees all its RAM/VRAM.
-    const AIWORKER_URL = new URL('assets/js/aiworker.js?v=5.2', location.href).href;
+    const AIWORKER_URL = new URL('assets/js/aiworker.js?v=5.4', location.href).href;
     const AI_IDLE_MS = 3 * 60 * 1000;
     let aiW = null, aiSeq = 0, aiIdle = 0;
     const aiJobs = new Map();
@@ -98,7 +98,7 @@
 
     // Small vision models (depth / background removal) in their own worker. A failed WebGPU run can leave the
     // GPU context unusable, so on failure the worker is restarted once on WASM (CPU).
-    const VISION_URL = new URL('assets/js/visionworker.js?v=5.1', location.href).href;
+    const VISION_URL = new URL('assets/js/visionworker.js?v=5.4', location.href).href;
     let visW = null, visCpu = false, visSeq = 0, visIdle = 0;
     const visJobs = new Map();
     function visWorker() {
@@ -135,7 +135,7 @@
     }).catch(() => false));
     let aiSupported = null;
     const aiCanRun = () => aiSupported || (aiSupported = (async () => {
-        try { if (!navigator.gpu) return false; const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); return !!a && a.limits.maxBufferSize >= 512 * 1024 * 1024; } catch (e) { return false; }
+        try { if (!navigator.gpu) return false; const a = await navigator.gpu.requestAdapter(); return !!a && a.limits.maxBufferSize >= 512 * 1024 * 1024; } catch (e) { return false; }
     })());
 
     const RPC = {

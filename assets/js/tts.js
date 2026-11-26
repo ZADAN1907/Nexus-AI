@@ -3,7 +3,7 @@
    Everything runs on the visitor's device; nothing is sent to a server. */
 (function () {
     'use strict';
-    const WORKER_URL = new URL('assets/js/ttsworker.js?v=5.1', location.href).href;
+    const WORKER_URL = new URL('assets/js/ttsworker.js?v=5.4', location.href).href;
     const IDLE_MS = 4 * 60 * 1000;
     const PREF_KEY = 'nexusTtsPrefs';
 

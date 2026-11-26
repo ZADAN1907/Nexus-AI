@@ -66,12 +66,11 @@
     const MODES = {
         doc:    { icon: 'doc', label: 'tDoc',    ph: 'phDoc',    model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
         visual: { icon: 'image', label: 'tVisual', ph: 'phVisual', model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
-        video:  { icon: 'video', label: 'tVideo',  ph: 'phVideo',  model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
         search: { icon: 'globe', label: 'tSearch', ph: 'phSearch', reasoning: 'medium', tokens: 8192 },
         code:   { icon: 'code', label: 'tCode',   ph: 'phCode',   model: 'openai/gpt-oss-120b', reasoning: 'medium', tokens: 16000 },
         think:  { icon: 'think', label: 'tThink',  ph: 'phThink',  model: 'openai/gpt-oss-120b', reasoning: 'high', tokens: 20000 }
     };
-    const PY_MODES = ['video', 'visual'];
+    const PY_MODES = ['visual'];
 
     // ----------------------------------------------------------- helpers
     function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -161,7 +160,7 @@
         const { mode, request, hasDoc } = PROMPT_CTX;
         const wantDoc = mode === 'doc' || hasDoc || RE_DOC.test(request);
         const wantApp = mode === 'code' || RE_APP.test(request);
-        const wantArt = mode === 'visual' || mode === 'video' || RE_ART.test(request);
+        const wantArt = mode === 'visual' || RE_ART.test(request);
         const parts = [];
         parts.push(`You are Nexus AI, an advanced, friendly AI assistant built for accuracy, clear reasoning and real productivity. Today is ${today}.
 
@@ -175,7 +174,7 @@ WEB SEARCH — attached search results (or your own nexus-search results) are re
 
 FILES — uploaded files arrive as extracted text (images as a description) and also sit in the terminal's working folder. To change an uploaded Word/Excel/PowerPoint file keep its format: edit it in the terminal with python-docx / openpyxl / python-pptx, change only what was asked, save "<name>_edited.<ext>".
 
-IMAGES & VIDEO — you make them yourself with Python in YOUR TERMINAL. You HAVE a real AI image generator: \`await ai_image("english prompt", w, h)\` (free, unlimited, runs on the user's GPU) for photo-realistic pictures, scenes, products, people, places — and the design kit for text, layouts, posters and motion. Realistic videos = AI images for each scene + slideshow()/animate() (cinematic zoom, crossfades, titles, music).`);
+IMAGES — you make them yourself with Python in YOUR TERMINAL. You HAVE a real AI image generator: \`await ai_image("english prompt", w, h)\` (free, unlimited, runs on the user's GPU) for photo-realistic pictures, scenes, products, people, places — and the design kit for text, layouts, posters and motion. VIDEO creation is NOT offered in Nexus (it was removed): if asked for a video/animation/MP4, say in one short sentence that video creation is not available and offer a picture instead — never write video code.`);
         if (wantDoc) parts.push(`CREATING FILES — you CAN create real PowerPoint (.pptx), Word (.docx), PDF and Excel (.xlsx) files. Never say you cannot; never paste file content as plain text. Reply with ONE block of strict JSON (double quotes, no comments/trailing commas) + one short sentence:
 \`\`\`nexus-doc
 {"type":"pptx","title":"…","subtitle":"…","theme":"ocean","slides":[…]}
@@ -202,7 +201,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
 - The user sees each run as a small collapsed step and automatically gets every created file (image, video, audio, CSV, XLSX…) with preview + download. So your final answer is short: what you made and maybe one tip — never repeat the code.
 - Just want code to read/copy? Use a normal \`\`\`python block (not executed).
 - Pillow 10+: draw.textbbox / font.getbbox (not textsize). One complete script per run; print short progress.`);
-        if (!wantArt) parts.push('For pictures/videos `from nexus import *` gives a design kit: canvas, text, rect, glow, particles, ease, fade, animate(render, seconds, music="calm"), save. Voice-over / read a text aloud as a file: f = await speech("text", gender="female|male", speed=1.0) → natural on-device WAV in the text\'s language.');
+        if (!wantArt) parts.push('For pictures `from nexus import *` gives a design kit: canvas, text, rect, glow, particles, save. Voice-over / read a text aloud as a file: f = await speech("text", gender="female|male", speed=1.0) → natural on-device WAV in the text\'s language.');
         else parts.push(`DESIGN KIT — \`from nexus import *\` gives ready helpers; use them, they make professional results with little code:
 - img = canvas(w, h, bg) — bg: "#hex", [colours] gradient, or palette name sunset|ocean|neon|forest|royal|candy|fire|mono|tech|pastel; direction="vertical|horizontal|diagonal|radial". palette(name) → colours.
 - text(img, "Title", (x, y), size=72, bold=True, color="#fff", anchor="mm", max_width=900, shadow=True, glow="#7cf", stroke=0, alpha=1) → box (x0,y0,x1,y1); short titles auto-shrink to one line, long text wraps; Turkish ok.
@@ -215,34 +214,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
 - AI IMAGES (real photo-realistic pictures, free & unlimited, on the user's GPU): bg = await ai_image("detailed English prompt", 1280, 720) → RGBA image of that size; imgs = await ai_images([p1, p2, p3], 1280, 720). Prompts: English, concrete subject + setting + light + camera/style ("cinematic photo of …, golden hour, 35mm"). The AI cannot write text: never ask it for words/logos. Put NO text on pictures/videos unless the user asked for text; if they did, add it with stack()/text() on top. Call ai_image only at the top level (never inside render()). If it raises "need WebGPU", draw the scene with the design kit instead.
 - STYLES: ai_image(prompt, w, h, style="photo|cinematic|anime|illustration|digital_art|3d|product|portrait|landscape|concept|character|watercolor|oil|pixel|logo|sketch") (auto-picked from the prompt if omitted).
 - EDIT A PICTURE (user's attached image or an earlier one): out = await ai_edit("photo.jpg", "English description of the WHOLE wanted result", strength=0.5) — 0.25 small touch-up, 0.5 restyle keeping the layout, 0.75 big change; style= works too. Better quality / bigger: await ai_upscale(img, 2) (AI adds real detail). Cut-out: await remove_bg(img) → transparent PNG. await depth_map(img) → depth.
-- PHOTO → VIDEO: await animate_image("photo.jpg" or img, seconds=6, motion="push|pull|pan_left|pan_right|rise|orbit", music="calm") → 2.5D camera move (near objects move more than the background).
-- VOICE-OVER (only when asked for narration/voice): v = await speech("text in the user's language", gender="female|male", speed=1.0, style="neutral|calm|lively") → WAV; cinematic(imgs, voice=v, music="calm") or animate_image(img, voice=v) mixes it under the music.
-- kenburns(img, t, (W, H), zoom=(1.0, 1.15), pan=(0.3, 0)) → slow cinematic zoom/pan frame of a photo; crossfade(a, b, k).
-- REALISTIC VIDEO: imgs = await ai_scenes(subject, shots) makes consistent AI scenes (same subject + same style + same seed in every shot, plus a depth map each); cinematic(imgs, music="epic") turns them into one film: shared colour grade, 2.5D depth camera moves (wide push-in + close-up per picture), fog, dust, letterbox bars, crossfades (titles=[…] only if the user asked for text). Options: size=(1280,720)|(720,1280) vertical|(1080,1080), seconds=…
-- VIDEO: animate(render, seconds=10, fps=30, name="video.mp4", music="calm") calls render(t, s) per frame (t 0→1, s seconds) and saves the MP4. Or vid = Video("v.mp4", fps=30, audio=…); vid.add(img); vid.close(). Max 1280x720, ≤ 20 s; never ffmpeg/cv2/moviepy.
-Example (realistic video):
-\`\`\`
-from nexus import *
-subject = "a sleek silver flying car with glowing blue under-lights and gull-wing doors"
-shots = ["establishing wide shot of Istanbul skyline at golden hour, the car flying over the Bosphorus",
-         "medium tracking shot from the side, the car gliding between modern towers",
-         "low-angle close-up of the car hovering above a rooftop, warm sunset rim light",
-         "final hero shot, the car rising into a dramatic orange sky"]
-imgs = await ai_scenes(subject, shots)
-cinematic(imgs, music="epic")
-\`\`\`
-Example (designed motion graphic):
-\`\`\`
-from nexus import *
-def render(t, s):
-    img = canvas(1280, 720, "royal"); stars(img, 120, twinkle=s)
-    k = ease(clamp(s / 1.2), "out_back")
-    text(img, "NEXUS", (640, 320 + 50 * (1 - k)), size=130, bold=True, glow="#d4af37", alpha=fade(s, 0.1))
-    text(img, "Geleceği tasarla", (640, 450), size=44, alpha=fade(s, 0.9))
-    vignette(img, .35)
-    return img
-animate(render, seconds=6, music="epic")
-\`\`\``);
+- VOICE-OVER / read aloud as a file (only when asked): v = await speech("text in the user's language", gender="female|male", speed=1.0, style="neutral|calm|lively") → WAV.`);
         return parts.join('\n\n') + memoryPrompt() + permsPrompt();
     }
     const MODE_NOTE = {
@@ -250,7 +222,6 @@ animate(render, seconds=6, music="epic")
         visual: 'IMAGE MODE is on: create the picture(s) with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Görselini hazırlıyorum." — never mention code) — the picture only exists after the code has run, so never say it is ready before you see the run result. Default: the PURE AI picture — img = await ai_image("detailed English prompt", W, H); save(img, "name.png") — with NO text, titles, labels, cards or watermarks on it. Add text ONLY when the user explicitly asks for words on it (a title, slogan, name, date, price, caption, or a poster/flyer/banner/ad/invitation/thumbnail with text); then use stack()/text() with max_width and a dark glass card fill=(0,0,0,110) behind it, fully inside the image. Pure graphics (logos, icons, charts, patterns, infographics) → design kit only. Sizes: social post 1080x1080 / 1080x1350, banner or thumbnail 1280x720, poster 1080x1350. Text never overlaps (stack) and never overflows (max_width). Save PNG with save(img, "name.png"). If the user ATTACHED a picture and wants it changed/restyled/improved, work on that file: ai_edit(file, prompt, strength) / ai_upscale / remove_bg — not a new ai_image. If it fails, fix it and run again. Your final answer is 1–2 sentences about the picture — never mention or show code.',
         search: 'WEB SEARCH MODE is on: research like an analyst. Start from the attached real-time search results / live data; if they are not enough, use nexus-search with better or more specific queries and nexus-fetch to read the key pages (official sources first) before answering. Answer from the results. Lead with the direct answer (numbers, dates, names), then the important details. Mention how recent the information is. If the results do not contain the answer, say so honestly and give your best knowledge clearly marked as possibly outdated.',
         code: 'CODE MODE is on: act as a senior software engineer. Give complete, working, production-quality code (no placeholders like "..." or "rest of code"), with the file name as a heading above each file, correct imports, error handling and short comments. Briefly explain the approach first. Websites, games, dashboards, tools and UI → a nexus-app block (live panel, tested automatically). Python code → test it in the terminal (nexus-run) when it can run there; JavaScript/TypeScript logic → test it with nexus-js; fix failures before answering. Look up current library APIs with nexus-search when unsure. When fixing code, show the full corrected code and explain the bug.',
-        video: 'VIDEO MODE is on: create the video with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Videonu hazırlıyorum." — never mention code) — the video only exists after the code has run, so never say it is ready before you see the run result. Default = a realistic cinematic video in two steps: (1) AI scenes — write ONE detailed English description of the main subject (look, colours, materials) as subject, and 3–4 English shot descriptions that tell one continuous story with the SAME subject (establishing wide shot, medium shot, close-up detail, final hero shot; only camera angle, distance and setting change), then imgs = await ai_scenes(subject, shots); (2) cinematic(imgs, music="calm|happy|epic|tech|sad") — NO titles/text by default; pass titles=[…] (user\'s language) ONLY if the user explicitly asks for text, titles or a name. If the user ATTACHED a photo to bring to life, use await animate_image(file, motion=…) (several photos: animate each or cinematic(list of PIL images)). Narration only when asked: v = await speech(text) then cinematic(imgs, voice=v). Only for abstract/kinetic-typography/logo animations use animate(render, …) with the design kit. If ai_image raises "need WebGPU", build the video with animate() and the design kit instead. If it fails, fix it and run again. Your final answer is 1–2 sentences about the video — never mention or show code.',
         think: 'DEEP THINKING MODE is on: think carefully and systematically. Break the problem down, consider alternatives and edge cases, verify calculations, then give a clear, well-justified final answer with the key reasoning steps (not the full scratch work).'
     };
 
@@ -468,7 +439,7 @@ animate(render, seconds=6, music="epic")
         const w = document.createElement('div');
         w.className = 'welcome'; w.id = 'welcome';
         const q = t('quick');
-        const cards = [['doc', ico('doc', 20), t('tDoc'), q.doc], ['visual', ico('image', 20), t('tVisual'), q.visual], ['video', ico('video', 20), t('tVideo'), q.video], ['search', ico('globe', 20), t('tSearch'), q.search]];
+        const cards = [['doc', ico('doc', 20), t('tDoc'), q.doc], ['visual', ico('image', 20), t('tVisual'), q.visual], ['code', ico('code', 20), t('tCode'), t('tCodeSub')], ['search', ico('globe', 20), t('tSearch'), q.search]];
         const prompts = t('prompts').slice().sort(() => Math.random() - 0.5).slice(0, 4);
         w.innerHTML = `<div class="welcome-logo-lg"><img src="assets/img/logo.jpg" alt=""></div>
             <h1>${esc(t('welcomeTitle'))}</h1><p class="sub">${esc(t('welcomeSub'))}</p>
@@ -771,7 +742,7 @@ animate(render, seconds=6, music="epic")
         const st = m.runs && m.runs[i];
         if (!st || !seg.complete || !['ok', 'error', 'stopped'].includes(st.status)) return buildToolCard(seg, m, i);
         const key = m.ts + ':' + i;
-        const sig = [st.status, (st.files || []).length, runFiles.has(key) ? 1 : 0, isMediaRun(seg, m) ? mediaLater(m, i) : '', m._live ? 1 : 0, (m._open && m._open[i]) ? 1 : 0, LANG.tag].join('|');
+        const sig = [st.status, st.reviewing ? 1 : 0, st.review ? 1 : 0, (st.files || []).length, runFiles.has(key) ? 1 : 0, isMediaRun(seg, m) ? mediaLater(m, i) : '', m._live ? 1 : 0, (m._open && m._open[i]) ? 1 : 0, LANG.tag].join('|');
         const c = cardCache.get(key);
         if (c && c.sig === sig) return c.el;
         const el = buildToolCard(seg, m, i);
@@ -797,7 +768,7 @@ animate(render, seconds=6, music="epic")
         const tr = LANG.base === 'tr';
         const L = tr ? { image: 'Görsel oluşturuluyor', video: 'Video oluşturuluyor', fix: 'Son rötuşlar yapılıyor', model: 'Yapay zekâ modeli hazırlanıyor', dl: 'Yapay zekâ modeli indiriliyor (yalnızca ilk sefer)', frames: 'Video işleniyor' }
             : { image: 'Creating image', video: 'Creating video', fix: 'Applying final touches', model: 'Preparing the AI model', dl: 'Downloading the AI model (first time only)', frames: 'Rendering video' };
-        let title = st.status === 'error' ? L.fix : L[kind], sub = '', pct = null;
+        let title = st.status === 'error' || st.review ? L.fix : L[kind], sub = '', pct = null;
         const s = String(live || '');
         let mm;
         if (/indiriliyor|Downloading/i.test(s) && (mm = /(\d+)%/.exec(s))) { sub = L.dl; pct = +mm[1]; }
@@ -815,7 +786,7 @@ animate(render, seconds=6, music="epic")
         el.dataset.kind = kind;
         const later = mediaLater(m, i);
         const mem = runFiles.get(m.ts + ':' + i);
-        const busy = ['writing', 'queued', 'running'].includes(st.status) || (st.status === 'error' && m._live);
+        const busy = ['writing', 'queued', 'running'].includes(st.status) || (st.status === 'error' && m._live) || ((st.reviewing || st.review) && m._live);
         if (later || (st.status === 'ok' && !(st.files || []).length && !(mem && mem.length))) { el.hidden = true; return el; }
         if (busy) {
             const tx = mediaText(kind, st.live, st, m);
@@ -899,9 +870,9 @@ animate(render, seconds=6, music="epic")
     }
 
     // ------------------------------------------------------- product → product
-    const DERIVE = { pptx: ['docx', 'video', 'poster', 'web'], docx: ['pptx', 'video', 'poster', 'web'], pdf: ['pptx', 'video', 'poster', 'web'],
-        xlsx: ['chart', 'web', 'pptx', 'docx'], csv: ['chart', 'web', 'pptx', 'docx'], image: ['video', 'pptx', 'web'], video: ['poster', 'pptx'], app: ['docx', 'pptx', 'poster'] };
-    const DERIVE_MODE = { pptx: 'doc', docx: 'doc', xlsx: 'doc', video: 'video', poster: 'visual', chart: 'visual', web: 'code' };
+    const DERIVE = { pptx: ['docx', 'poster', 'web'], docx: ['pptx', 'poster', 'web'], pdf: ['pptx', 'poster', 'web'],
+        xlsx: ['chart', 'web', 'pptx', 'docx'], csv: ['chart', 'web', 'pptx', 'docx'], image: ['pptx', 'web'], video: ['poster', 'pptx'], app: ['docx', 'pptx', 'poster'] };
+    const DERIVE_MODE = { pptx: 'doc', docx: 'doc', xlsx: 'doc', poster: 'visual', chart: 'visual', web: 'code' };
     function deriveBar(name, kind) {
         const opts = DERIVE[kind] || DERIVE.docx;
         const bar = document.createElement('div'); bar.className = 'derive-bar';
@@ -1437,7 +1408,6 @@ animate(render, seconds=6, music="epic")
         if (window.NexusRate) {
             const R = window.NexusRate;
             const checks = [['msg', 12, 60]];
-            if (activeMode === 'video') checks.push(['video', 3, 300]);
             if (activeMode === 'visual') checks.push(['visual', 8, 300]);
             if (activeMode === 'doc') checks.push(['doc', 8, 300]);
             const wait = Math.max(0, ...checks.map(c => R.check(...c)));
@@ -1714,7 +1684,9 @@ animate(render, seconds=6, music="epic")
             if (ctx.mode === 'visual' && r.status === 'ok' && img && A && ctx.reviews < 1) {
                 ctx.reviews++;
                 const el = body.querySelector(`[data-run="${i}"] .run-label`); if (el) el.textContent = t('reviewing');
+                r.reviewing = true; refreshRunCard(body, assistant, i);
                 r.review = await reviewImage(img, ctx.request) || undefined;
+                delete r.reviewing;
                 refreshRunCard(body, assistant, i);
             }
             return;

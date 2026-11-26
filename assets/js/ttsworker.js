@@ -43,6 +43,7 @@ function ort() {
     return ortP || (ortP = import(ORT_URL).then(m => {
         const o = m.default || m;
         o.env.wasm.wasmPaths = ORT_WASM;
+        o.env.logLevel = 'error';
         o.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
         return o;
     }));
@@ -81,7 +82,7 @@ function piperVoice(path, id) {
         const cfg = JSON.parse(new TextDecoder().decode(await fetchCached(VOICE_BASE + path + '.onnx.json')));
         const buf = await fetchCached(VOICE_BASE + path + '.onnx', pct => progress(id, 'voice ' + pct + '%'));
         progress(id, 'voice ready');
-        const session = await o.InferenceSession.create(buf, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+        const session = await o.InferenceSession.create(buf, { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 });
         return { session, cfg };
     })();
     voices.set(path, p);

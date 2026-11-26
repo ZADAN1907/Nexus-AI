@@ -12,7 +12,7 @@ const pipes = {};
 let device = null;
 
 async function tf() {
-    if (!tfP) tfP = import(TF_URL).then(m => { m.env.allowLocalModels = false; return m; });
+    if (!tfP) tfP = import(TF_URL).then(m => { m.env.allowLocalModels = false; try { if (m.env.backends && m.env.backends.onnx) m.env.backends.onnx.logLevel = 'error'; } catch (e) { } return m; });
     return tfP;
 }
 async function pipe(kind, forceCpu, onProgress) {

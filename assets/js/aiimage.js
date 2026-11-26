@@ -20,7 +20,7 @@ let queue = Promise.resolve();
 export async function supported() {
     try {
         if (!navigator.gpu) return false;
-        const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+        const a = await navigator.gpu.requestAdapter();
         return !!a && a.limits.maxBufferSize >= 512 * 1024 * 1024;
     } catch (e) { return false; }
 }
@@ -58,12 +58,13 @@ export function load(onProgress = () => {}) {
         if (!(await supported())) throw new Error('WebGPU is not available on this device');
         const ortMod = await import(ORT_URL);
         const ort = ortMod.default || ortMod;
+        try { ort.env.logLevel = 'error'; } catch (e) { }
         const tf = await import(TF_URL);
         tf.env.allowLocalModels = false;
         const tok = await tf.AutoTokenizer.from_pretrained('Xenova/clip-vit-base-patch16');
         tok.pad_token_id = 0;
         const opt = {
-            executionProviders: ['webgpu'], enableMemPattern: false, enableCpuMemArena: false,
+            executionProviders: ['webgpu'], logSeverityLevel: 3, enableMemPattern: false, enableCpuMemArena: false,
             extra: { session: { disable_prepacking: '1', use_device_allocator_for_initializers: '1', use_ort_model_bytes_directly: '1', use_ort_model_bytes_for_initializers: '1' } }
         };
         const sessions = {};
