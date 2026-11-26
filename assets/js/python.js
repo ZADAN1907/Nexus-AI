@@ -302,6 +302,11 @@
                     : `<video src="${fileUrl(f)}" controls playsinline loop preload="metadata"></video>`;
                 item.innerHTML = `<div class="pm-frame">${media}<div class="pm-tools">${kind === 'image' ? `<button type="button" class="pm-btn" data-act="zoom" title="${esc(t('open'))}">${I('expand', 16)}</button>` : ''}<button type="button" class="pm-btn" data-act="dl" title="${esc(t('download'))} · ${name}">${I('download', 16)}</button></div></div>`;
                 if (kind === 'image') item.querySelector('img').addEventListener('click', () => lightbox(f));
+                else {
+                    // show a real frame instead of the (black) fade-in first frame
+                    const v = item.querySelector('video');
+                    v.addEventListener('loadedmetadata', () => { if (!v.played.length && isFinite(v.duration)) v.currentTime = Math.min(1.5, v.duration / 3); }, { once: true });
+                }
             } else if (kind === 'audio') {
                 item.className = 'py-media-item audio';
                 item.innerHTML = `<audio src="${fileUrl(f)}" controls preload="metadata"></audio><div class="py-media-bar"><span>${name} · ${sizeStr(f.data.byteLength)}</span><span><button type="button" class="py-btn" data-act="dl">${(window.ico ? window.ico('download', 13) : '')} ${esc(t('download'))}</button></span></div>`;
