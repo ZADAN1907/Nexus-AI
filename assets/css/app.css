@@ -1683,3 +1683,23 @@ svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
 .st-error .run-ico svg.ico, .st-stopped .run-ico svg.ico { color: var(--danger); }
 .py-btn svg.ico, .copy-button svg.ico, .art-btn svg.ico, .doc-btn svg.ico { vertical-align: -0.18em; }
 .pl-box svg.ico { color: var(--success); }
+
+/* ===== v4.7: big ChatGPT-style image / video preview ===== */
+.media-files { width: 560px; max-width: 100%; }
+.media-step[data-kind="video"] .media-files { width: 640px; }
+.media-files .py-media { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; padding: 0; }
+.py-media-item.pm-image, .py-media-item.pm-video { border: 0; background: transparent; border-radius: 16px; overflow: visible; }
+.pm-frame { position: relative; border-radius: 16px; overflow: hidden; background: var(--surface2); border: 1px solid var(--border); line-height: 0; }
+.pm-frame img, .pm-frame video { width: 100%; height: auto; max-height: 70vh; object-fit: contain; display: block; background: transparent; }
+.pm-image .pm-frame img { cursor: zoom-in; }
+.pm-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; opacity: 0; transform: translateY(-4px); transition: opacity .15s, transform .15s; }
+.pm-frame:hover .pm-tools, .pm-frame:focus-within .pm-tools { opacity: 1; transform: none; }
+.pm-video .pm-tools { top: 10px; }
+@media (hover: none) { .pm-tools { opacity: 1; transform: none; } }
+.pm-btn { width: 34px; height: 34px; border-radius: 10px; border: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #fff; background: rgba(0,0,0,.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.pm-btn:hover { background: rgba(0,0,0,.78); }
+.pm-lightbox { position: fixed; inset: 0; z-index: 10000; background: rgba(0,0,0,.9); display: flex; align-items: center; justify-content: center; padding: 28px; cursor: zoom-out; animation: msgIn .15s ease; }
+.pm-lightbox img { max-width: 100%; max-height: 100%; border-radius: 12px; cursor: default; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.pm-lb-tools { position: fixed; top: 16px; right: 16px; display: flex; gap: 8px; }
+.pm-lb-tools .pm-btn { width: 40px; height: 40px; background: rgba(255,255,255,.12); }
+.pm-lb-tools .pm-btn:hover { background: rgba(255,255,255,.22); }

@@ -243,22 +243,41 @@
     }
     function sizeStr(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
 
+    // full-screen image viewer
+    function lightbox(f) {
+        const I = (n, z) => (window.ico ? window.ico(n, z) : '');
+        const lb = document.createElement('div');
+        lb.className = 'pm-lightbox';
+        lb.innerHTML = `<img src="${fileUrl(f)}" alt=""><div class="pm-lb-tools"><button type="button" class="pm-btn" data-act="dl" title="${esc(t('download'))}">${I('download', 18)}</button><button type="button" class="pm-btn" data-act="close" title="${esc(t('close'))}">${I('x', 18)}</button></div>`;
+        const close = () => { lb.remove(); document.removeEventListener('keydown', onKey); };
+        const onKey = e => { if (e.key === 'Escape') close(); };
+        lb.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && b.dataset.act === 'dl') { downloadFile(f); return; } if (!e.target.closest('img')) close(); else if (b) close(); });
+        lb.querySelector('[data-act="close"]').addEventListener('click', close);
+        document.addEventListener('keydown', onKey);
+        document.body.appendChild(lb);
+    }
+
     function renderFiles(box, files) {
         files.forEach(f => {
             const kind = f.mime.split('/')[0];
             const item = document.createElement('div');
             const name = esc(f.name.split('/').pop());
-            if (kind === 'image' || kind === 'video' || kind === 'audio') {
-                item.className = 'py-media-item' + (kind === 'audio' ? ' audio' : '');
-                const media = kind === 'image' ? `<img src="${fileUrl(f)}" alt="${name}" loading="lazy">`
-                    : kind === 'video' ? `<video src="${fileUrl(f)}" controls playsinline loop preload="metadata"></video>`
-                        : `<audio src="${fileUrl(f)}" controls preload="metadata"></audio>`;
-                item.innerHTML = `${media}<div class="py-media-bar"><span>${name} · ${sizeStr(f.data.byteLength)}</span><span><button type="button" class="py-btn" data-act="open" title="${esc(t('open'))}">${(window.ico ? window.ico('external', 13) : '')}</button><button type="button" class="py-btn" data-act="dl">${(window.ico ? window.ico('download', 13) : '')} ${esc(t('download'))}</button></span></div>`;
+            if (kind === 'image' || kind === 'video') {
+                // ChatGPT-style preview: the picture/video itself, big and rounded, with tools on hover
+                item.className = 'py-media-item pm-' + kind;
+                const I = (n, z) => (window.ico ? window.ico(n, z) : '');
+                const media = kind === 'image' ? `<img src="${fileUrl(f)}" alt="${name}" title="${name}" loading="lazy">`
+                    : `<video src="${fileUrl(f)}" controls playsinline loop preload="metadata"></video>`;
+                item.innerHTML = `<div class="pm-frame">${media}<div class="pm-tools">${kind === 'image' ? `<button type="button" class="pm-btn" data-act="zoom" title="${esc(t('open'))}">${I('expand', 16)}</button>` : ''}<button type="button" class="pm-btn" data-act="dl" title="${esc(t('download'))} · ${name}">${I('download', 16)}</button></div></div>`;
+                if (kind === 'image') item.querySelector('img').addEventListener('click', () => lightbox(f));
+            } else if (kind === 'audio') {
+                item.className = 'py-media-item audio';
+                item.innerHTML = `<audio src="${fileUrl(f)}" controls preload="metadata"></audio><div class="py-media-bar"><span>${name} · ${sizeStr(f.data.byteLength)}</span><span><button type="button" class="py-btn" data-act="dl">${(window.ico ? window.ico('download', 13) : '')} ${esc(t('download'))}</button></span></div>`;
             } else {
                 item.className = 'py-file';
                 item.innerHTML = `<span>${(window.ico ? window.ico('doc', 14) : '')} ${name} <small>${sizeStr(f.data.byteLength)}</small></span><button type="button" class="py-btn" data-act="dl">${(window.ico ? window.ico('download', 13) : '')} ${esc(t('download'))}</button>`;
             }
-            item.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => b.dataset.act === 'dl' ? downloadFile(f) : window.open(fileUrl(f), '_blank', 'noopener')));
+            item.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); b.dataset.act === 'dl' ? downloadFile(f) : b.dataset.act === 'zoom' ? lightbox(f) : window.open(fileUrl(f), '_blank', 'noopener'); }));
             box.appendChild(item);
         });
     }

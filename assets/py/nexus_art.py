@@ -210,6 +210,12 @@ def text(img, txt, xy=None, size=56, color_="#ffffff", bold=False, anchor="mm", 
     h_anchor, v_anchor = anchor[0], anchor[1]
     left = x - bw / 2 if h_anchor == "m" else (x - bw if h_anchor == "r" else x)
     top = y - block_h / 2 if v_anchor == "m" else (y - block_h if v_anchor in ("b", "d") else y)
+    # never let text run off the picture (e.g. a title anchored too close to an edge)
+    m_ = max(8, int(min(W, H) * 0.03))
+    if bw < W - 2 * m_:
+        left = min(max(left, m_), W - m_ - bw)
+    if block_h < H - 2 * m_:
+        top = min(max(top, m_), H - m_ - block_h)
     pos = []
     for i, l in enumerate(lines):
         lw = widths[i]
