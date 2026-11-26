@@ -179,7 +179,7 @@
             if (!aiAllowed()) throw new Error('on-device AI models are disabled by the user');
             if (!window.NexusTTS) throw new Error('speech engine not loaded');
             progress && progress('Seslendirme hazırlanıyor');
-            const r = await window.NexusTTS.synth(text, Object.assign({}, lang ? { lang } : {}, gender ? { gender } : {}, speed ? { speed } : {}, style ? { style } : {}));
+            const r = await window.NexusTTS.synth(text, Object.assign({ fallbackLang: document.documentElement.lang }, lang ? { lang } : {}, gender ? { gender } : {}, speed ? { speed } : {}, style ? { style } : {}));
             log('speech', 'Seslendirme (' + r.lang + ', ' + r.voice + ', ' + r.seconds.toFixed(1) + ' sn)', 'ok');
             return { result: { wav: r.wav, voice: r.voice, lang: r.lang, seconds: r.seconds }, transfer: [r.wav] };
         },

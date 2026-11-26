@@ -35,7 +35,7 @@
     // ---------------------------------------------------------------- language of a text
     const STOP = {
         tr: /\b(ve|bir|bu|için|ile|ama|çok|daha|gibi|olarak|değil|şey|ben|sen|nasıl|merhaba)\b|[ğışİı]/gi,
-        de: /\b(und|der|die|das|ist|nicht|ich|sie|mit|für|auf|ein|eine|auch|wie)\b|[äöüß]/gi,
+        de: /\b(und|der|die|das|den|dem|des|ist|nicht|ich|sie|mit|für|auf|ein|eine|auch|wie|zu|von|sich|es|sein|wir|noch|aber|im|muss)\b/gi,
         fr: /\b(le|la|les|et|est|une|des|pour|que|qui|dans|avec|pas|vous|je)\b|[éèêàçù]/gi,
         es: /\b(el|los|las|y|es|una|para|que|con|por|del|pero|muy|como|yo)\b|[ñ¿¡]/gi,
         it: /\b(il|lo|gli|e|è|una|per|che|con|non|del|della|sono|anche|come)\b/gi,
@@ -54,8 +54,10 @@
         if (count(/[Ѐ-ӿ]/g) > 3) return /[іїєґ]/i.test(s) ? 'uk' : 'ru';
         if (count(/[ऀ-ॿ]/g) > 3) return 'hi';
         if (count(/[ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹđ]/gi) > 2) return 'vi';
+        // letters that belong to one language only count double; ü/ö are shared by Turkish and German
+        const UNIQUE = { tr: /[ğşıİĞŞ]/g, de: /[äßÄ]/g, es: /[ñ¿¡]/g, pt: /[ãõ]/g, pl: /[ąęłńśźż]/g, fr: /[èêàùœ]/g };
         let best = null, bestN = 0;
-        for (const [l, re] of Object.entries(STOP)) { const n = count(re); if (n > bestN) { best = l; bestN = n; } }
+        for (const [l, re] of Object.entries(STOP)) { const n = count(re) + (UNIQUE[l] ? count(UNIQUE[l]) * 2 : 0); if (n > bestN) { best = l; bestN = n; } }
         if (best && bestN >= 2) return best;
         return fallback || 'en';
     }
