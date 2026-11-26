@@ -272,6 +272,129 @@ def slideshow(images, titles=None, seconds_per=3.5, fps=30, size=(1280, 720), mu
         return f
     return animate(render, seconds=total, fps=fps, name=name, music=music)
 
+_GRADE_LOOKS = {
+    "cinematic": ((0.0, 0.06, 0.09), (0.08, 0.035, -0.04)),   # teal shadows, warm highlights
+    "warm": ((0.04, 0.0, -0.03), (0.09, 0.04, -0.05)),
+    "cool": ((-0.02, 0.03, 0.08), (0.0, 0.03, 0.07)),
+    "neutral": ((0, 0, 0), (0, 0, 0)),
+}
+
+def grade(img, look="cinematic", contrast=0.35, saturation=1.05):
+    """One shared film look (S-curve contrast + split toning), so every scene feels like the same movie."""
+    from PIL import Image
+    np = _np()
+    a = np.asarray(img.convert("RGB")).astype(np.float32) / 255.0
+    a = a * (1 - contrast) + (a * a * (3 - 2 * a)) * contrast
+    lum = (a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114)[..., None]
+    a = lum + (a - lum) * saturation
+    sh, hi = _GRADE_LOOKS.get(look, _GRADE_LOOKS["cinematic"])
+    a = a + np.array(sh, np.float32) * (1 - lum) ** 2 + np.array(hi, np.float32) * lum ** 2
+    return Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8), "RGB").convert("RGBA")
+
+def _focus_point(img):
+    """Most detailed area of a picture (for the close-up shot), as fractions (fx, fy)."""
+    np = _np()
+    g = np.asarray(img.convert("L").resize((96, 54))).astype(np.float32)
+    e = np.abs(np.diff(g, axis=0))[:, :-1] + np.abs(np.diff(g, axis=1))[:-1, :]
+    h, w = e.shape
+    best, fx, fy = -1, 0.5, 0.5
+    for cy in (0.3, 0.45, 0.6, 0.72):
+        for cx in (0.25, 0.4, 0.55, 0.7):
+            y0, x0 = int(cy * h - h * 0.18), int(cx * w - w * 0.18)
+            v = e[max(0, y0):y0 + int(h * 0.36), max(0, x0):x0 + int(w * 0.36)].mean() - abs(cx - 0.5) * 2 - abs(cy - 0.5) * 2
+            if v > best:
+                best, fx, fy = v, cx, cy
+    return fx, fy
+
+def _shot(img, t, W, H, z0, z1, f0, f1):
+    """Camera crop: zoom z0→z1 while the view centre moves f0→f1 (fractions of the picture)."""
+    from nexus_art import ease
+    from PIL import Image
+    k = ease(t, "in_out")
+    z = z0 + (z1 - z0) * k
+    iw, ih = img.size
+    base = min(iw / W, ih / H)
+    cw, ch = W * base / z, H * base / z
+    cx = (f0[0] + (f1[0] - f0[0]) * k) * iw
+    cy = (f0[1] + (f1[1] - f0[1]) * k) * ih
+    cx = min(max(cx, cw / 2), iw - cw / 2)
+    cy = min(max(cy, ch / 2), ih - ch / 2)
+    return img.resize((W, H), Image.BILINEAR, box=(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2))
+
+async def ai_scenes(subject, shots, style="cinematic film still, photorealistic, dramatic natural light, 35mm, shallow depth of field, highly detailed", width=1280, height=720, seed=None):
+    """Consistent AI scenes for a video: every shot = shot description + the SAME subject + the SAME style + the SAME seed."""
+    import random
+    seed = random.randint(1, 10**6) if seed is None else int(seed)
+    out = []
+    for i, sh in enumerate(shots):
+        nexus_js.progress(f"AI görsel {i + 1}/{len(shots)}")
+        out.append(await ai_image(f"{sh}, {subject}, {style}", width, height, seed=seed, enhance=False))
+    return out
+
+def cinematic(images, titles=None, seconds=None, fps=24, size=(1280, 720), music="epic", name="video.mp4",
+              look="cinematic", bars=True, fog=True, dust=True, transition=0.7, text_color="#ffffff"):
+    """Turn AI scene pictures into one cinematic video: shared colour grade, two camera shots per picture
+    (wide push-in, then a close-up drifting over the most detailed area), drifting fog and dust, letterbox bars,
+    smooth crossfades, optional titles and music. Works with or without await."""
+    from PIL import Image
+    from nexus_art import crossfade, stack, vignette, fade, fade_out, particles, clamp
+    np = _np()
+    W, H = size
+    if not images:
+        raise ValueError("cinematic() needs at least one image")
+    nexus_js.progress("Sahneler hazırlanıyor")
+    src = [grade(_cover(im.convert("RGB"), int(W * 1.6), int(H * 1.6)), look) for im in images]
+    plan = []
+    for i, im in enumerate(src):
+        fx, fy = _focus_point(im)
+        d = 1 if i % 2 == 0 else -1
+        plan.append((i, 1.0, 1.12, (0.5 - 0.04 * d, 0.5), (0.5 + 0.04 * d, 0.48)))
+        plan.append((i, 1.45, 1.6, (fx - 0.05 * d, fy), (fx + 0.05 * d, fy - 0.02)))
+    n = len(plan)
+    total = float(seconds) if seconds else max(6.0, n * 2.6)
+    per = total / n
+    titles = list(titles or [])
+    titles = titles + [None] * (len(images) - len(titles))
+    fog_tex = None
+    if fog:
+        rng = np.random.default_rng(3)
+        small = rng.random((9, 16)).astype(np.float32)
+        tex = np.asarray(Image.fromarray((small * 255).astype(np.uint8), "L").resize((W * 2, H), Image.BICUBIC)).astype(np.float32) / 255
+        alpha = (np.clip(tex - 0.4, 0, 1) * 0.2 * 255).astype(np.uint8)
+        fog_tex = Image.merge("RGBA", [Image.new("L", (W * 2, H), 235)] * 3 + [Image.fromarray(alpha, "L")])
+    bar_h = int(H * 0.085) if bars else 0
+    black = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    def shot_frame(k, s):
+        i, z0, z1, f0, f1 = plan[k]
+        t = clamp((s - k * per + transition / 2) / (per + transition))
+        return _shot(src[i], t, W, H, z0, z1, f0, f1)
+    def render(t, s):
+        k = min(n - 1, int(s // per))
+        local = s - k * per
+        f = shot_frame(k, s)
+        if k + 1 < n and local > per - transition:
+            f = crossfade(f, shot_frame(k + 1, s), (local - (per - transition)) / transition)
+        if fog_tex is not None:
+            off = int((s * 18) % W)
+            f.alpha_composite(fog_tex.crop((off, 0, off + W, H)))
+        if dust:
+            particles(f, s, n=26, color="#fff3d6", size=(1, 3), speed=10, alpha=0.45)
+        tt = titles[plan[k][0]] if plan[k][0] < len(titles) else None
+        if tt and k % 2 == 0:
+            a = min(fade(local, 0.3, 0.6), fade_out(local, per + per - 0.2, 0.6))
+            if a > 0.01:
+                items = [(tt, {"size": int(H * 0.1)})] if isinstance(tt, str) else [(tt[0], {"size": int(H * 0.1)})] + [(x, {"size": int(H * 0.045), "bold": False}) for x in tt[1:] if x]
+                stack(f, items, (W / 2, H * 0.78), gap=int(H * 0.02), max_width=int(W * 0.8), color=text_color, alpha=a)
+        f = vignette(f, 0.32)
+        if bar_h:
+            f.paste((0, 0, 0, 255), (0, 0, W, bar_h)); f.paste((0, 0, 0, 255), (0, H - bar_h, W, H))
+        if s < 0.6:
+            f = crossfade(black, f, s / 0.6)
+        if s > total - 0.8:
+            f = crossfade(f, black, (s - (total - 0.8)) / 0.8)
+        return f
+    return animate(render, seconds=total, fps=fps, name=name, music=music)
+
 def Image_black(w, h, _c={}):
     from PIL import Image
     if (w, h) not in _c:
@@ -383,7 +506,7 @@ def _nx_complete(src):
         return codeop.compile_command(src, "<stdin>", "single") is not None
     except (SyntaxError, ValueError, OverflowError):
         return True
-_NX_ASYNC_FUNCS = {"ai_image", "ai_images"}
+_NX_ASYNC_FUNCS = {"ai_image", "ai_images", "ai_scenes"}
 def _nx_autoawait(src):
     """Insert 'await' before top-level ai_image(...) calls the model forgot to await; refuse calls inside sync functions."""
     import ast

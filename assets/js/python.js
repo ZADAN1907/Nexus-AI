@@ -4,7 +4,7 @@
     const I18N = window.NexusI18n;
     const t = (k, ...a) => I18N.t(k, ...a);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const WORKER_URL = 'assets/js/pyworker.js?v=4.8';
+    const WORKER_URL = 'assets/js/pyworker.js?v=5.0';
 
     // ------------------------------------------------------------ anti-spam (sliding window, survives reloads)
     const RATE_KEY = 'nexus_rate';
