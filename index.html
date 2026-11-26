@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://image.pollinations.ai">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" rel="stylesheet">
-    <link href="assets/css/app.css?v=4.8" rel="stylesheet">
+    <link href="assets/css/app.css?v=5.1" rel="stylesheet">
     <script>
         // apply saved theme before first paint (no flash)
         try { if (localStorage.getItem('theme') === 'light') document.documentElement.classList.add('pre-light'); } catch (e) {}
@@ -188,7 +188,7 @@
 
     <!-- SETTINGS -->
     <div id="settingsModal" class="overlay-modal">
-        <div class="modal-content" style="max-width:460px">
+        <div class="modal-content settings-content" style="max-width:480px">
             <h2 data-i18n="settings"></h2>
             <p style="margin-bottom:16px"></p>
             <div class="setting-group">
@@ -216,6 +216,32 @@
                 <ul id="memoryList" class="mem-list"></ul>
                 <button type="button" id="memoryClear" class="mem-clear" data-i18n="memClear"></button>
             </div>
+            <details class="setting-group set-sec">
+                <summary data-i18n="vSettings"></summary>
+                <div class="set-row"><span data-i18n="vGender"></span><select id="ttsGender"><option value="female" data-i18n="vFemale"></option><option value="male" data-i18n="vMale"></option></select></div>
+                <div class="set-row"><span data-i18n="vStyle"></span><select id="ttsStyle"><option value="neutral" data-i18n="vsNeutral"></option><option value="calm" data-i18n="vsCalm"></option><option value="lively" data-i18n="vsLively"></option><option value="expressive" data-i18n="vsExpressive"></option></select></div>
+                <div class="set-row"><span><span data-i18n="vSpeed"></span> — <b id="ttsSpeedVal">1.0</b></span><input type="range" id="ttsSpeed" min="0.7" max="1.4" step="0.05" value="1"></div>
+                <div class="set-row"><span data-i18n="vEngine"></span><select id="ttsEngine"><option value="auto" data-i18n="veAuto"></option><option value="system" data-i18n="veSystem"></option></select></div>
+                <div class="set-row"><small id="ttsVoiceInfo" class="set-note"></small><button type="button" id="ttsTest" class="mem-clear" data-i18n="vTest"></button></div>
+            </details>
+            <details class="setting-group set-sec">
+                <summary data-i18n="toolsTitle"></summary>
+                <label class="set-check"><input type="checkbox" data-perm="search"> <span data-i18n="tlSearch"></span></label>
+                <label class="set-check"><input type="checkbox" data-perm="python"> <span data-i18n="tlPython"></span></label>
+                <label class="set-check"><input type="checkbox" data-perm="js"> <span data-i18n="tlJs"></span></label>
+                <label class="set-check"><input type="checkbox" data-perm="app"> <span data-i18n="tlApp"></span></label>
+                <label class="set-check"><input type="checkbox" data-perm="ai"> <span data-i18n="tlAi"></span></label>
+                <label class="set-check"><input type="checkbox" data-perm="confirm"> <span data-i18n="tlConfirm"></span></label>
+            </details>
+            <details class="setting-group set-sec" id="modelsSec">
+                <summary data-i18n="modelsTitle"></summary>
+                <div id="modelsPanel" class="mdl-panel"></div>
+            </details>
+            <details class="setting-group set-sec" id="logSec">
+                <summary data-i18n="logTitle"></summary>
+                <ul id="actionLog" class="mem-list log-list"></ul>
+                <button type="button" id="logClear" class="mem-clear" data-i18n="logClear"></button>
+            </details>
             <div class="modal-buttons">
                 <button id="settings-cancel-btn" class="main-button" data-i18n="cancel"></button>
                 <button id="settings-save-btn" class="main-button" data-i18n="save"></button>
@@ -250,11 +276,13 @@
 
     <script src="https://cdn.jsdelivr.net/npm/marked@18.0.10/lib/marked.umd.js"></script>
     <script src="assets/js/icons.js?v=4.7"></script>
-    <script src="assets/js/i18n.js?v=4.6"></script>
+    <script src="assets/js/models.js?v=5.1"></script>
+    <script src="assets/js/tts.js?v=5.1"></script>
+    <script src="assets/js/i18n.js?v=5.1"></script>
     <script src="assets/js/creators.js?v=4.0"></script>
-    <script src="assets/js/python.js?v=5.0"></script>
+    <script src="assets/js/python.js?v=5.1"></script>
     <script src="assets/js/agent.js?v=4.6"></script>
-    <script src="assets/js/app.js?v=5.0"></script>
+    <script src="assets/js/app.js?v=5.1"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-core.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/plugins/autoloader/prism-autoloader.min.js" defer></script>
     <script src="https://accounts.google.com/gsi/client" async defer></script>

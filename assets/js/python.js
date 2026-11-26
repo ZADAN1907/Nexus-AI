@@ -4,7 +4,7 @@
     const I18N = window.NexusI18n;
     const t = (k, ...a) => I18N.t(k, ...a);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const WORKER_URL = 'assets/js/pyworker.js?v=5.0';
+    const WORKER_URL = 'assets/js/pyworker.js?v=5.1';
 
     // ------------------------------------------------------------ anti-spam (sliding window, survives reloads)
     const RATE_KEY = 'nexus_rate';
@@ -61,7 +61,7 @@
 
     // On-device AI images (SD-Turbo on WebGPU) — free and unlimited. The model runs in its own worker
     // (no page freezes) and the worker is closed after a few idle minutes, which frees all its RAM/VRAM.
-    const AIWORKER_URL = new URL('assets/js/aiworker.js?v=4.8', location.href).href;
+    const AIWORKER_URL = new URL('assets/js/aiworker.js?v=5.1', location.href).href;
     const AI_IDLE_MS = 3 * 60 * 1000;
     let aiW = null, aiSeq = 0, aiIdle = 0;
     const aiJobs = new Map();
@@ -92,17 +92,96 @@
             aiWorker().postMessage({ id, op, args });
         });
     }
+    const aiAllowed = () => { try { return (JSON.parse(localStorage.getItem('nexusAgentPerms')) || {}).ai !== false; } catch (e) { return true; } };
+    const mstat = (id, st, info) => { try { window.NexusModels && window.NexusModels.setStatus(id, st, info); } catch (e) { } };
+    const log = (tool, text, st) => { try { window.NexusLog && window.NexusLog.add(tool, text, st); } catch (e) { } };
+
+    // Small vision models (depth / background removal) in their own worker. A failed WebGPU run can leave the
+    // GPU context unusable, so on failure the worker is restarted once on WASM (CPU).
+    const VISION_URL = new URL('assets/js/visionworker.js?v=5.1', location.href).href;
+    let visW = null, visCpu = false, visSeq = 0, visIdle = 0;
+    const visJobs = new Map();
+    function visWorker() {
+        if (!visW) {
+            visW = new Worker(VISION_URL, { type: 'module', name: 'nexus-vision' });
+            visW.onmessage = e => {
+                const { id, progress, result, error } = e.data || {};
+                const j = visJobs.get(id); if (!j) return;
+                if (progress != null) { j.progress && j.progress(progress); return; }
+                visJobs.delete(id); error ? j.reject(new Error(error)) : j.resolve(result);
+                clearTimeout(visIdle); visIdle = setTimeout(() => { if (visW && !visJobs.size) { visW.terminate(); visW = null; } }, AI_IDLE_MS);
+            };
+            visW.onerror = e => { visJobs.forEach(j => j.reject(new Error('vision worker: ' + (e.message || 'failed')))); visJobs.clear(); try { visW.terminate(); } catch (x) { } visW = null; };
+        }
+        return visW;
+    }
+    function visionOnce(op, bytes, progress) {
+        return new Promise((resolve, reject) => { const id = ++visSeq; visJobs.set(id, { resolve, reject, progress }); visWorker().postMessage({ id, op, args: { bytes: bytes.slice(0), cpu: visCpu } }); });
+    }
+    async function visionCall(op, bytes, progress) {
+        try { return await visionOnce(op, bytes, progress); }
+        catch (e) {
+            if (visCpu) throw e;
+            visCpu = true; try { visW && visW.terminate(); } catch (x) { } visW = null;
+            return visionOnce(op, bytes, progress);
+        }
+    }
+
+    let cloudP = null;
+    const cloudImageEnabled = () => cloudP || (cloudP = fetch('/api/image').then(r => r.ok ? r.json() : {}).then(j => {
+        const on = !!j.enabled;
+        if (window.NexusModels) { window.NexusModels.register({ id: 'image.cloud', kind: 'image', name: 'FLUX.1 schnell (bulut yedeği)', caps: ['text2img'], runtime: 'server', provider: 'Cloudflare', size: '—', license: 'Apache-2.0', repo: 'https://huggingface.co/black-forest-labs/FLUX.1-schnell', cost: 'Paylaşılan ücretsiz kota: günde 10.000 nöron (≈170 görsel), sadece WebGPU olmayan cihazlar için', priority: 40 }); window.NexusModels.setStatus('image.cloud', on ? 'idle' : 'unavailable', on ? '' : 'yapılandırılmamış'); }
+        return on;
+    }).catch(() => false));
     let aiSupported = null;
     const aiCanRun = () => aiSupported || (aiSupported = (async () => {
         try { if (!navigator.gpu) return false; const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); return !!a && a.limits.maxBufferSize >= 512 * 1024 * 1024; } catch (e) { return false; }
     })());
 
     const RPC = {
-        async ai_supported() { return aiCanRun(); },
-        async ai_image({ prompt, width, height, seed }, progress) {
-            if (!(await aiCanRun())) throw new Error('AI_IMAGE_UNSUPPORTED: no WebGPU');
-            const bytes = await aiCall('generate', { prompt, width, height, seed }, progress);
-            return { result: bytes, transfer: [bytes] };
+        async ai_supported() { return aiAllowed() && aiCanRun(); },
+        async ai_image({ prompt, width, height, seed, init, strength }, progress) {
+            if (!aiAllowed()) throw new Error('AI_IMAGE_UNSUPPORTED: on-device AI models are disabled by the user (WebGPU off)');
+            if (!(await aiCanRun())) {
+                mstat('image.sd-turbo', 'unavailable', 'WebGPU yok');
+                if (!init && await cloudImageEnabled()) {
+                    mstat('image.cloud', 'running');
+                    progress && progress('AI görsel (bulut) oluşturuluyor…');
+                    try {
+                        const r = await fetch('/api/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, seed }) });
+                        const j = await r.json().catch(() => ({}));
+                        if (!r.ok || !j.image) throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
+                        const bin = atob(j.image); const u8 = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+                        mstat('image.cloud', 'ready'); log('ai_image', 'Bulut görsel: ' + prompt, 'ok');
+                        return { result: u8.buffer, transfer: [u8.buffer] };
+                    } catch (e) { mstat('image.cloud', 'error', e.message); throw new Error('AI_IMAGE_UNSUPPORTED: no WebGPU, cloud fallback failed: ' + e.message); }
+                }
+                throw new Error('AI_IMAGE_UNSUPPORTED: no WebGPU');
+            }
+            mstat('image.sd-turbo', 'running', init ? 'düzenleme' : 'üretim');
+            try {
+                const bytes = await aiCall('generate', { prompt, width, height, seed, init: init || null, strength }, t => { mstat('image.sd-turbo', 'running', t); progress && progress(t); });
+                mstat('image.sd-turbo', 'ready'); log('ai_image', (init ? 'Düzenleme: ' : 'Görsel: ') + prompt, 'ok');
+                return { result: bytes, transfer: [bytes] };
+            } catch (e) { mstat('image.sd-turbo', 'error', e.message); log('ai_image', prompt + ' → ' + e.message, 'error'); throw e; }
+        },
+        async vision({ op, bytes }, progress) {
+            if (!aiAllowed()) throw new Error('on-device AI models are disabled by the user');
+            const mid = op === 'depth' ? 'image.depth' : 'image.rmbg';
+            mstat(mid, 'running');
+            try {
+                const r = await visionCall(op, bytes, t => { mstat(mid, 'loading', t); progress && progress((op === 'depth' ? 'Derinlik modeli ' : 'Arka plan modeli ') + t); });
+                mstat(mid, 'ready', r.device); log(op, op === 'depth' ? 'Derinlik haritası' : 'Arka plan silme', 'ok');
+                return { result: r.png, transfer: [r.png] };
+            } catch (e) { mstat(mid, 'error', e.message); throw e; }
+        },
+        async tts({ text, lang, gender, speed, style }, progress) {
+            if (!aiAllowed()) throw new Error('on-device AI models are disabled by the user');
+            if (!window.NexusTTS) throw new Error('speech engine not loaded');
+            progress && progress('Seslendirme hazırlanıyor');
+            const r = await window.NexusTTS.synth(text, Object.assign({}, lang ? { lang } : {}, gender ? { gender } : {}, speed ? { speed } : {}, style ? { style } : {}));
+            log('speech', 'Seslendirme (' + r.lang + ', ' + r.voice + ', ' + r.seconds.toFixed(1) + ' sn)', 'ok');
+            return { result: { wav: r.wav, voice: r.voice, lang: r.lang, seconds: r.seconds }, transfer: [r.wav] };
         },
         async video_open({ id: wantId, w, h, fps, name, channels, sampleRate }) {
             if (typeof VideoEncoder === 'undefined') return -1;
@@ -164,7 +243,7 @@
     let rpcChain = Promise.resolve();
     // video frames must stay in order; AI image jobs are queued inside the generator itself
     function handleRpc(msg) {
-        if (msg.method === 'ai_image' || msg.method === 'ai_supported') return runRpc(msg);
+        if (msg.method === 'ai_image' || msg.method === 'ai_supported' || msg.method === 'vision' || msg.method === 'tts') return runRpc(msg);
         rpcChain = rpcChain.then(() => runRpc(msg)); return rpcChain;
     }
     async function runRpc(msg) {

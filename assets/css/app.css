@@ -1709,3 +1709,40 @@ svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
 .media-ph::after { inset: 0 auto 0 0; width: 55%; background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--text) 8%, transparent), transparent); background-size: 100% 100%; transform: translateX(-100%); animation: mediaShine 1.8s linear infinite; will-change: transform; }
 @keyframes mediaShine { to { transform: translateX(290%); } }
 .pm-btn { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(0,0,0,.62); }
+
+/* ---- v5.1: settings sections, model registry, action log, tool confirmation, performance ---- */
+.settings-content { max-height: 88vh; overflow-y: auto; overscroll-behavior: contain; }
+.set-sec > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text); list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.set-sec > summary::-webkit-details-marker { display: none; }
+.set-sec > summary::after { content: ''; width: 7px; height: 7px; border-right: 2px solid var(--text3); border-bottom: 2px solid var(--text3); transform: rotate(45deg); transition: transform .2s; margin-right: 4px; }
+.set-sec[open] > summary::after { transform: rotate(-135deg); }
+.set-sec[open] > summary { margin-bottom: 10px; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; font-size: 12.5px; color: var(--text2); }
+.set-row select { width: auto !important; min-width: 150px; max-width: 60%; }
+.set-row input[type="range"] { width: 45% !important; }
+.set-note { font-size: 11px; color: var(--text3); line-height: 1.4; }
+.set-check { display: flex !important; align-items: center; gap: 9px; font-size: 12.5px !important; color: var(--text2) !important; margin: 7px 0 !important; cursor: pointer; text-transform: none !important; letter-spacing: 0 !important; }
+.mdl-panel { display: flex; flex-direction: column; gap: 10px; }
+.mdl-kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text3); margin-bottom: 4px; }
+.mdl-row { display: flex; gap: 9px; align-items: flex-start; padding: 6px 8px; border-radius: 8px; background: var(--surface2); margin-bottom: 4px; }
+.mdl-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: var(--text3); }
+.mdl-dot.st-ready { background: #3fb950; } .mdl-dot.st-running, .mdl-dot.st-loading { background: #d29922; } .mdl-dot.st-error { background: #f85149; } .mdl-dot.st-unavailable { background: transparent; border: 1px solid var(--text3); }
+.mdl-name { font-size: 12.5px; color: var(--text); font-weight: 500; }
+.mdl-rt { font-size: 10.5px; color: var(--text3); font-weight: 400; margin-left: 4px; }
+.mdl-meta { font-size: 11px; color: var(--text3); line-height: 1.45; }
+.mdl-meta a { color: var(--text2); }
+.log-list li { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; }
+.log-list .log-t { color: var(--text3); font-variant-numeric: tabular-nums; font-size: 11px; }
+.log-list b { font-weight: 600; font-size: 11.5px; color: var(--text); }
+.log-list .log-s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-list li.log-err b { color: #f85149; }
+.tool-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, #d29922 55%, transparent); background: color-mix(in srgb, #d29922 10%, transparent); font-size: 13px; color: var(--text); }
+.tool-confirm .tc-text { display: flex; align-items: center; gap: 8px; }
+.tool-confirm .tc-btns { display: flex; gap: 8px; }
+.tool-confirm button { border: 1px solid var(--border2); background: var(--surface); color: var(--text); border-radius: 8px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+.tool-confirm .tc-yes { background: var(--text); color: var(--bg); border-color: var(--text); }
+/* long chats: the browser skips layout/paint of messages that are off screen */
+#chatbox > .message:not(:nth-last-child(-n+4)) { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+/* fewer moving parts for people who ask for it, and nothing animates in a hidden tab */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+.page-hidden *, .page-hidden *::before, .page-hidden *::after { animation-play-state: paused !important; }

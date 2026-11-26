@@ -321,7 +321,7 @@ def _shot(img, t, W, H, z0, z1, f0, f1):
     cy = min(max(cy, ch / 2), ih - ch / 2)
     return img.resize((W, H), Image.BILINEAR, box=(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2))
 
-async def ai_scenes(subject, shots, style="cinematic film still, photorealistic, dramatic natural light, 35mm, shallow depth of field, highly detailed", width=1280, height=720, seed=None):
+async def ai_scenes(subject, shots, style="cinematic film still, photorealistic, dramatic natural light, 35mm, shallow depth of field, highly detailed", width=1280, height=720, seed=None, depth=True):
     """Consistent AI scenes for a video: every shot = shot description + the SAME subject + the SAME style + the SAME seed."""
     import random
     seed = random.randint(1, 10**6) if seed is None else int(seed)
@@ -329,10 +329,14 @@ async def ai_scenes(subject, shots, style="cinematic film still, photorealistic,
     for i, sh in enumerate(shots):
         nexus_js.progress(f"AI görsel {i + 1}/{len(shots)}")
         out.append(await ai_image(f"{sh}, {subject}, {style}", width, height, seed=seed, enhance=False))
+    if depth:
+        for im, d in zip(out, await _depth_arrays(out, out[0].size)):
+            if d is not None:
+                im._nx_depth = d   # cinematic() uses it for 2.5D camera motion
     return out
 
 def cinematic(images, titles=None, seconds=None, fps=24, size=(1280, 720), music="epic", name="video.mp4",
-              look="cinematic", bars=True, fog=True, dust=True, transition=0.7, text_color="#ffffff"):
+              look="cinematic", bars=True, fog=True, dust=True, transition=0.7, text_color="#ffffff", voice=None, parallax=0.6):
     """Turn AI scene pictures into one cinematic video: shared colour grade, two camera shots per picture
     (wide push-in, then a close-up drifting over the most detailed area), drifting fog and dust, letterbox bars,
     smooth crossfades, optional titles and music. Works with or without await."""
@@ -344,6 +348,15 @@ def cinematic(images, titles=None, seconds=None, fps=24, size=(1280, 720), music
         raise ValueError("cinematic() needs at least one image")
     nexus_js.progress("Sahneler hazırlanıyor")
     src = [grade(_cover(im.convert("RGB"), int(W * 1.6), int(H * 1.6)), look) for im in images]
+    arrs, depths = [], []
+    for im, g in zip(images, src):
+        dd = getattr(im, "_nx_depth", None)
+        arrs.append(np.asarray(g.convert("RGB"), np.uint8))
+        if dd is not None and parallax:
+            dimg = Image.fromarray((np.asarray(dd, np.float32) * 255).astype(np.uint8), "L")
+            depths.append(np.asarray(_cover(dimg, g.width, g.height), np.float32) / 255.0)
+        else:
+            depths.append(None)
     plan = []
     for i, im in enumerate(src):
         fx, fy = _focus_point(im)
@@ -352,6 +365,12 @@ def cinematic(images, titles=None, seconds=None, fps=24, size=(1280, 720), music
         plan.append((i, 1.45, 1.6, (fx - 0.05 * d, fy), (fx + 0.05 * d, fy - 0.02)))
     n = len(plan)
     total = float(seconds) if seconds else max(6.0, n * 2.6)
+    audio = None
+    if voice:
+        from nexus_art import music as _music
+        vlen = _read_wav(voice).size / 44100
+        total = max(total, vlen + 1.6)
+        audio = _mix_voice(_music(total, music, 44100) if music else None, voice)
     per = total / n
     titles = list(titles or [])
     titles = titles + [None] * (len(images) - len(titles))
@@ -367,6 +386,8 @@ def cinematic(images, titles=None, seconds=None, fps=24, size=(1280, 720), music
     def shot_frame(k, s):
         i, z0, z1, f0, f1 = plan[k]
         t = clamp((s - k * per + transition / 2) / (per + transition))
+        if depths[i] is not None:
+            return _pshot(arrs[i], depths[i], t, W, H, z0, z1, f0, f1, parallax if k % 2 == 0 else parallax * 0.6)
         return _shot(src[i], t, W, H, z0, z1, f0, f1)
     def render(t, s):
         k = min(n - 1, int(s // per))
@@ -393,6 +414,8 @@ def cinematic(images, titles=None, seconds=None, fps=24, size=(1280, 720), music
         if s > total - 0.8:
             f = crossfade(f, black, (s - (total - 0.8)) / 0.8)
         return f
+    if audio is not None:
+        return animate(render, seconds=total, fps=fps, name=name, audio=audio)
     return animate(render, seconds=total, fps=fps, name=name, music=music)
 
 def Image_black(w, h, _c={}):
@@ -422,18 +445,22 @@ def _cover(im, w, h):
 
 _AI_STYLE_WORDS = ("photo", "realistic", "illustration", "painting", "anime", "3d", "render", "sketch", "watercolor", "cartoon", "pixel", "drawing", "art", "cinematic")
 
-async def ai_image(prompt, width=1024, height=1024, seed=None, name=None, enhance=True):
+async def ai_image(prompt, width=1024, height=1024, seed=None, name=None, enhance=True, style=None):
     """Free, unlimited AI image generated on the user's own GPU (SD-Turbo). Write the prompt in English.
+    style: "photo", "cinematic", "anime", "illustration", "digital_art", "3d", "product", "portrait", "landscape",
+    "concept", "character", "watercolor", "oil", "pixel", "logo", "sketch" (auto-chosen from the prompt when omitted).
     Returns a PIL RGBA image of exactly width x height (use it as a background, add text with the design kit)."""
     import io, re
     from PIL import Image, ImageFilter
     p = str(prompt).strip()
-    if enhance and not any(w_ in p.lower() for w_ in _AI_STYLE_WORDS):
-        p += ", photorealistic, highly detailed, sharp focus, professional photography, natural lighting"
+    if style:
+        p += ", " + _STYLE_PRESETS.get(style, str(style))
+    elif enhance and not any(w_ in p.lower() for w_ in _AI_STYLE_WORDS):
+        p += ", " + _STYLE_PRESETS[_auto_style(p)]
     gw, gh = _gen_size(width, height)
     print(f"[ai_image] {gw}x{gh} → {width}x{height}: {p[:70]}")
     try:
-        data = await nexus_js.ai_image(p, gw, gh, -1 if seed is None else int(seed))
+        data = await nexus_js.ai_image(p, gw, gh, -1 if seed is None else int(seed), None, 0)
     except Exception as e:
         msg = str(e)
         if "UNSUPPORTED" in msg or "WebGPU" in msg:
@@ -455,6 +482,301 @@ async def ai_images(prompts, width=1280, height=720, seed=None):
         nexus_js.progress(f"AI görsel {i + 1}/{len(prompts)}")
         out.append(await ai_image(p, width, height, None if seed is None else seed + i))
     return out
+
+_STYLE_PRESETS = {
+    "photo": "photorealistic, professional photography, natural lighting, sharp focus, highly detailed",
+    "cinematic": "cinematic film still, dramatic lighting, shallow depth of field, color graded, highly detailed",
+    "anime": "anime style, cel shading, vibrant colors, clean line art, anime key visual, detailed background",
+    "illustration": "digital illustration, painterly, rich colors, highly detailed",
+    "digital_art": "digital art, concept art, highly detailed, dramatic lighting, vibrant colors",
+    "3d": "3d render, soft studio lighting, high detail, physically based materials, octane render",
+    "product": "product photography, studio lighting, clean seamless background, sharp focus, commercial, high detail",
+    "portrait": "portrait photography, 85mm lens, soft light, bokeh background, detailed skin texture",
+    "landscape": "landscape photography, golden hour, wide angle, dramatic sky, highly detailed",
+    "concept": "concept art, matte painting, epic scale, atmospheric, highly detailed",
+    "character": "character design, full body, detailed costume, clean background, concept art",
+    "watercolor": "watercolor painting, soft washes, paper texture, delicate colors",
+    "oil": "oil painting, visible brush strokes, rich texture, classical lighting",
+    "pixel": "pixel art, 16-bit, crisp pixels, limited palette",
+    "logo": "flat vector logo, minimal, clean shapes, centered, plain background",
+    "sketch": "pencil sketch, graphite, cross hatching, on paper",
+}
+_STYLE_KEYS = [
+    ("anime", ("anime", "manga", "ghibli", "chibi", "cel shad")),
+    ("product", ("product", "packshot", "bottle", "perfume", "sneaker", "watch on", "e-commerce", "packaging")),
+    ("portrait", ("portrait", "headshot", "face of", "close-up of a woman", "close-up of a man")),
+    ("character", ("character design", "character sheet", "mascot", "game character")),
+    ("landscape", ("landscape", "mountain", "valley", "seascape", "forest at", "desert", "waterfall")),
+    ("concept", ("concept art", "sci-fi city", "fantasy city", "spaceship", "matte painting")),
+    ("3d", ("3d", "render", "isometric", "claymation")),
+    ("watercolor", ("watercolor", "watercolour")),
+    ("oil", ("oil painting",)),
+    ("pixel", ("pixel art", "8-bit", "16-bit")),
+    ("sketch", ("sketch", "pencil drawing", "line drawing")),
+    ("illustration", ("illustration", "storybook", "children's book", "cartoon", "comic")),
+    ("digital_art", ("digital art", "fantasy art", "cyberpunk art")),
+]
+
+def _auto_style(prompt):
+    p = str(prompt).lower()
+    for name, keys in _STYLE_KEYS:
+        if any(k in p for k in keys):
+            return name
+    return "photo"
+
+def _png_bytes(img):
+    import io
+    from PIL import Image
+    if isinstance(img, (str, os.PathLike)):
+        img = Image.open(img)
+    b = io.BytesIO()
+    img.convert("RGBA" if img.mode in ("RGBA", "LA", "P") else "RGB").save(b, "PNG")
+    return b.getvalue()
+
+def _load(img):
+    from PIL import Image
+    if isinstance(img, (str, os.PathLike)):
+        img = Image.open(img)
+    img.load()
+    return img
+
+async def ai_edit(image, prompt, strength=0.55, seed=None, name=None, style=None, gen=None):
+    """Edit / restyle a picture with the on-device AI (image-to-image). strength: 0.2 = small touch-ups,
+    0.5 = clear change keeping the composition, 0.8 = almost new picture. Returns PIL RGBA at the original size."""
+    import io
+    from PIL import Image
+    from pyodide.ffi import to_js
+    src = _load(image)
+    W, H = src.size
+    p = str(prompt).strip()
+    if style:
+        p += ", " + _STYLE_PRESETS.get(style, style)
+    gw, gh = gen or _gen_size(W, H)
+    print(f"[ai_edit] strength {strength}: {p[:70]}")
+    try:
+        data = await nexus_js.ai_image(p, gw, gh, -1 if seed is None else int(seed), to_js(_png_bytes(src.convert("RGB"))), float(strength))
+    except Exception as e:
+        msg = str(e)
+        if "UNSUPPORTED" in msg or "WebGPU" in msg:
+            raise RuntimeError("AI editing needs WebGPU, which this browser/device does not have.") from None
+        raise RuntimeError("AI edit failed: " + msg.split("\n")[0][:200]) from None
+    out = Image.open(io.BytesIO(data.to_bytes())).convert("RGB")
+    out = _cover(out, W, H).convert("RGBA")
+    if name:
+        out.save(name)
+    return out
+
+async def ai_upscale(image, scale=2, detail=0.22, prompt="highly detailed, sharp focus, high resolution, crisp fine textures", name=None, max_side=2048):
+    """Bigger picture with real new detail: Lanczos upscale, then the AI repaints overlapping 512px tiles at low
+    strength (tiled diffusion upscale). Without WebGPU it falls back to Lanczos + sharpening."""
+    from PIL import Image, ImageFilter
+    np = _np()
+    src = _load(image).convert("RGB")
+    s = min(float(scale), max_side / max(src.size))
+    W, H = max(1, int(src.width * s)), max(1, int(src.height * s))
+    big = src.resize((W, H), Image.LANCZOS)
+    ok = False
+    try:
+        ok = bool(await nexus_js.ai_supported())
+    except Exception:
+        ok = False
+    if not ok or detail <= 0:
+        big = big.filter(ImageFilter.UnsharpMask(radius=2, percent=80, threshold=2))
+        print("[ai_upscale] no WebGPU: Lanczos + sharpen")
+    else:
+        T, O = 512, 64
+        xs = list(range(0, max(1, W - T), T - O)) + [max(0, W - T)]
+        ys = list(range(0, max(1, H - T), T - O)) + [max(0, H - T)]
+        xs, ys = sorted(set(xs)), sorted(set(ys))
+        acc = np.zeros((H, W, 3), np.float32); wsum = np.zeros((H, W, 1), np.float32)
+        ramp = np.minimum(1, (np.arange(T) + 1) / O).astype(np.float32)
+        wt = np.minimum(ramp, ramp[::-1])
+        mask = np.minimum(wt[:, None], wt[None, :])[..., None]
+        total = len(xs) * len(ys); k = 0
+        for y in ys:
+            for x in xs:
+                k += 1
+                nexus_js.progress(f"AI büyütme {k}/{total}")
+                tile = big.crop((x, y, min(W, x + T), min(H, y + T)))
+                tw, th = tile.size
+                if (tw, th) != (T, T):
+                    pad = Image.new("RGB", (T, T)); pad.paste(tile, (0, 0)); tile = pad
+                out = await ai_edit(tile, prompt, strength=detail, seed=1234, gen=(T, T))
+                a = np.asarray(out.convert("RGB"), np.float32)[:th, :tw]
+                m = mask[:th, :tw]
+                acc[y:y + th, x:x + tw] += a * m; wsum[y:y + th, x:x + tw] += m
+        big = Image.fromarray(np.clip(acc / np.maximum(wsum, 1e-6), 0, 255).astype(np.uint8), "RGB")
+    big = big.convert("RGBA")
+    if name:
+        big.save(name)
+    return big
+
+async def _vision(op, image):
+    import io
+    from PIL import Image
+    from pyodide.ffi import to_js
+    src = _load(image)
+    data = await nexus_js.vision(op, to_js(_png_bytes(src.convert("RGB"))))
+    return src, Image.open(io.BytesIO(data.to_bytes()))
+
+async def remove_bg(image, name=None):
+    """Cut out the main subject (people, products, animals) → transparent PNG (RGBA). On-device AI (MODNet)."""
+    from PIL import Image
+    src, out = await _vision("rmbg", image)
+    out = out.convert("RGBA")
+    if out.size != src.size:
+        out = out.resize(src.size, Image.LANCZOS)
+    if name:
+        out.save(name)
+    return out
+
+async def depth_map(image, name=None):
+    """Depth map of a picture (white = near, black = far), on-device AI (Depth Anything V2)."""
+    from PIL import Image
+    src, d = await _vision("depth", image)
+    d = d.convert("L")
+    if d.size != src.size:
+        d = d.resize(src.size, Image.BICUBIC)
+    if name:
+        d.save(name)
+    return d
+
+async def speech(text, name="ses.wav", lang=None, gender=None, speed=None, style=None):
+    """Natural voice-over on the user's device (Piper / Kokoro). gender "female"|"male", speed 0.7–1.4,
+    style "neutral"|"calm"|"lively"|"expressive". Returns the WAV file name (use it in cinematic(voice=...))."""
+    res = await nexus_js.tts(str(text), lang or "", gender or "", float(speed or 0), style or "")
+    with open(name, "wb") as f:
+        f.write(res.wav.to_bytes())
+    print(f"[speech] {res.voice} ({res.lang}), {float(res.seconds):.1f}s → {name}")
+    return name
+
+def _read_wav(path, sample_rate=44100):
+    """WAV → float32 mono array resampled to sample_rate."""
+    import wave
+    np = _np()
+    with wave.open(path, "rb") as w:
+        sr, ch, n = w.getframerate(), w.getnchannels(), w.getnframes()
+        a = np.frombuffer(w.readframes(n), "<i2").astype(np.float32) / 32768
+    if ch > 1:
+        a = a.reshape(-1, ch).mean(axis=1)
+    if sr != sample_rate and a.size:
+        x = np.linspace(0, a.size - 1, int(a.size * sample_rate / sr))
+        a = np.interp(x, np.arange(a.size), a).astype(np.float32)
+    return a
+
+def _mix_voice(music_arr, voice, sample_rate=44100, start=0.6):
+    """Voice-over on top of music: music ducks under the voice."""
+    np = _np()
+    v = voice if not isinstance(voice, str) else _read_wav(voice, sample_rate)
+    n0 = int(start * sample_rate)
+    N = max(music_arr.shape[-1] if music_arr is not None else 0, n0 + v.size + sample_rate)
+    out = np.zeros((2, N), np.float32)
+    if music_arr is not None:
+        m = np.atleast_2d(music_arr)
+        if m.shape[0] == 1: m = np.vstack([m, m])
+        out[:, :m.shape[1]] += m[:2]
+        env = np.zeros(N, np.float32); env[n0:n0 + v.size] = 1
+        k = int(0.3 * sample_rate)
+        env = np.convolve(env, np.ones(k, np.float32) / k, mode="same")
+        out *= (1 - 0.7 * env)[None, :]
+    out[:, n0:n0 + v.size] += v[None, :] * 0.95
+    peak = float(np.abs(out).max()) or 1.0
+    return out / max(1.0, peak)
+
+def _pshot(A, D, t, W, H, z0, z1, f0, f1, amt=0.0, _grid={}):
+    """Camera shot with 2.5D depth parallax (bilinear). A: HxWx3 uint8 source, D: HxW float depth (1 = near).
+    Like _shot (zoom z0→z1, centre f0→f1) but near pixels move and grow more than far ones."""
+    from nexus_art import ease
+    np = _np()
+    k = ease(t, "in_out")
+    ih, iw = A.shape[:2]
+    z = z0 + (z1 - z0) * k
+    sc = min(iw / W, ih / H) / z
+    cw, ch = W * sc, H * sc
+    cx = min(max((f0[0] + (f1[0] - f0[0]) * k) * iw, cw / 2), iw - cw / 2)
+    cy = min(max((f0[1] + (f1[1] - f0[1]) * k) * ih, ch / 2), ih - ch / 2)
+    key = (W, H)
+    if key not in _grid:
+        _grid.clear()
+        _grid[key] = (np.arange(W, dtype=np.float32) - W / 2, np.arange(H, dtype=np.float32) - H / 2)
+    gx, gy = _grid[key]
+    u = gx[None, :] * sc
+    v = gy[:, None] * sc
+    bx = np.clip(cx + u, 0, iw - 1); by = np.clip(cy + v, 0, ih - 1)
+    if amt and D is not None:
+        dirx = (f1[0] - f0[0]) * iw; diry = (f1[1] - f0[1]) * ih
+        nrm = max(1e-6, (dirx * dirx + diry * diry) ** 0.5)
+        dirx, diry = (dirx / nrm, diry / nrm) if nrm > 1 else (0.0, 0.0)
+        mx, my = amt * cw * 0.05 * dirx * (k - 0.5) * 2, amt * cw * 0.05 * diry * (k - 0.5) * 2
+        g = amt * 0.16 * (k - 0.5) * (1 if z1 >= z0 else -1)
+        sx, sy = bx, by
+        for _ in range(2):   # fixed-point backward warp: look up depth where the pixel really comes from
+            d = D[np.clip(sy, 0, ih - 1).astype(np.int32), np.clip(sx, 0, iw - 1).astype(np.int32)] - 0.5
+            grow = 1 - g * d
+            sx = cx + u * grow - mx * d
+            sy = cy + v * grow - my * d
+    else:
+        sx, sy = bx, by
+    sx = np.clip(sx, 0, iw - 1.001); sy = np.clip(sy, 0, ih - 1.001)
+    x0 = sx.astype(np.int32); y0 = sy.astype(np.int32)
+    fx = (sx - x0)[..., None]; fy = (sy - y0)[..., None]
+    a = A[y0, x0].astype(np.float32); b = A[y0, x0 + 1].astype(np.float32)
+    c = A[y0 + 1, x0].astype(np.float32); e = A[y0 + 1, x0 + 1].astype(np.float32)
+    top = a + (b - a) * fx; bot = c + (e - c) * fx
+    from PIL import Image
+    return Image.fromarray((top + (bot - top) * fy).astype(np.uint8), "RGB").convert("RGBA")
+
+async def _depth_arrays(images, size):
+    """Depth (0 far … 1 near, smoothed) for each picture, or None when the depth model is unavailable."""
+    from PIL import Image, ImageFilter
+    np = _np()
+    out = []
+    for i, im in enumerate(images):
+        try:
+            nexus_js.progress(f"Derinlik {i + 1}/{len(images)}")
+            d = await depth_map(im)
+            d = d.resize(size, Image.BILINEAR).filter(ImageFilter.GaussianBlur(max(2, size[0] // 300)))
+            a = np.asarray(d, np.float32) / 255.0
+            lo, hi = np.percentile(a, 2), np.percentile(a, 98)
+            out.append(np.clip((a - lo) / max(1e-3, hi - lo), 0, 1))
+        except Exception as e:
+            print("[depth] unavailable:", str(e)[:120])
+            return [None] * len(images)
+    return out
+
+async def animate_image(image, seconds=6, motion="push", fps=24, size=(1280, 720), music=None, name="video.mp4",
+                        depth=True, strength=1.0, voice=None, look=None):
+    """Image → video: the camera moves through the picture in 2.5D (near objects move more than the background,
+    using an on-device depth model). motion: "push" (move in), "pull" (move out), "pan_left", "pan_right",
+    "rise", "orbit". Works on AI images and on the user's own photos."""
+    from PIL import Image
+    np = _np()
+    W, H = size
+    src = _cover(_load(image).convert("RGB"), int(W * 1.35), int(H * 1.35))
+    if look:
+        src = grade(src, look).convert("RGB")
+    A = np.asarray(src, np.uint8)
+    D = (await _depth_arrays([src], (A.shape[1], A.shape[0])))[0] if depth else None
+    M = {"push": (1.0, 1.22, (0.5, 0.5), (0.5, 0.47)), "pull": (1.22, 1.0, (0.5, 0.47), (0.5, 0.5)),
+         "pan_left": (1.12, 1.16, (0.62, 0.5), (0.38, 0.5)), "pan_right": (1.12, 1.16, (0.38, 0.5), (0.62, 0.5)),
+         "rise": (1.12, 1.18, (0.5, 0.62), (0.5, 0.4)), "orbit": (1.1, 1.2, (0.4, 0.55), (0.6, 0.45))}
+    z0, z1, f0, f1 = M.get(motion, M["push"])
+    amt = 0.55 * float(strength) if D is not None else 0.0
+    audio = None
+    if music or voice:
+        from nexus_art import music as _music
+        m = _music(seconds, music, 44100) if music else None
+        audio = _mix_voice(m, voice) if voice else m
+        if voice:
+            seconds = max(seconds, audio.shape[-1] / 44100)
+    from nexus_art import crossfade
+    black = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    def render(t, s):
+        f = _pshot(A, D, t, W, H, z0, z1, f0, f1, amt)
+        if s < 0.4:
+            f = crossfade(black, f, s / 0.4)
+        return f
+    return animate(render, seconds=seconds, fps=fps, name=name, audio=audio)
 
 try:
     from nexus_art import *   # design helpers: canvas, text, gradient, glow, particles, ease, fade, music ...
@@ -506,7 +828,7 @@ def _nx_complete(src):
         return codeop.compile_command(src, "<stdin>", "single") is not None
     except (SyntaxError, ValueError, OverflowError):
         return True
-_NX_ASYNC_FUNCS = {"ai_image", "ai_images", "ai_scenes"}
+_NX_ASYNC_FUNCS = {"ai_image", "ai_images", "ai_scenes", "ai_edit", "ai_upscale", "remove_bg", "depth_map", "speech", "animate_image"}
 def _nx_autoawait(src):
     """Insert 'await' before top-level ai_image(...) calls the model forgot to await; refuse calls inside sync functions."""
     import ast
@@ -683,7 +1005,16 @@ async function init() {
     video_open_sync: (w, h, fps, name, audio, sr) => videoOpenSync(w, h, fps, name, audio, sr),
     video_push: (id, frame) => videoPush(id, frame),
     can_encode: () => typeof VideoEncoder !== 'undefined',
-    ai_image: (prompt, w, h, seed) => rpc('ai_image', { prompt: String(prompt), width: w, height: h, seed: seed < 0 ? null : seed }).then(b => new Uint8Array(b)),
+    ai_image: (prompt, w, h, seed, init, strength) => {
+      const bytes = init ? (init.toJs ? init.toJs() : init).slice().buffer : null;
+      return rpc('ai_image', { prompt: String(prompt), width: w, height: h, seed: seed < 0 ? null : seed, init: bytes, strength: strength || 0.55 }, bytes ? [bytes] : []).then(b => new Uint8Array(b));
+    },
+    vision: (op, img) => {
+      const bytes = (img.toJs ? img.toJs() : img).slice().buffer;
+      return rpc('vision', { op: String(op), bytes }, [bytes]).then(b => new Uint8Array(b));
+    },
+    tts: (text, lang, gender, speed, style) => rpc('tts', { text: String(text), lang: lang || null, gender: gender || null, speed: speed || null, style: style || null })
+      .then(r => ({ wav: new Uint8Array(r.wav), voice: r.voice, lang: r.lang, seconds: r.seconds })),
     ai_supported: () => rpc('ai_supported', {}),
     video_close: id => videoClose(id)
   });

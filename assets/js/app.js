@@ -202,7 +202,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
 - The user sees each run as a small collapsed step and automatically gets every created file (image, video, audio, CSV, XLSX…) with preview + download. So your final answer is short: what you made and maybe one tip — never repeat the code.
 - Just want code to read/copy? Use a normal \`\`\`python block (not executed).
 - Pillow 10+: draw.textbbox / font.getbbox (not textsize). One complete script per run; print short progress.`);
-        if (!wantArt) parts.push('For pictures/videos `from nexus import *` gives a design kit: canvas, text, rect, glow, particles, ease, fade, animate(render, seconds, music="calm"), save.');
+        if (!wantArt) parts.push('For pictures/videos `from nexus import *` gives a design kit: canvas, text, rect, glow, particles, ease, fade, animate(render, seconds, music="calm"), save. Voice-over / read a text aloud as a file: f = await speech("text", gender="female|male", speed=1.0) → natural on-device WAV in the text\'s language.');
         else parts.push(`DESIGN KIT — \`from nexus import *\` gives ready helpers; use them, they make professional results with little code:
 - img = canvas(w, h, bg) — bg: "#hex", [colours] gradient, or palette name sunset|ocean|neon|forest|royal|candy|fire|mono|tech|pastel; direction="vertical|horizontal|diagonal|radial". palette(name) → colours.
 - text(img, "Title", (x, y), size=72, bold=True, color="#fff", anchor="mm", max_width=900, shadow=True, glow="#7cf", stroke=0, alpha=1) → box (x0,y0,x1,y1); short titles auto-shrink to one line, long text wraps; Turkish ok.
@@ -213,8 +213,12 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
 - motion: ease(t, "out|in_out|out_back|out_elastic|out_bounce"), lerp(a,b,t), clamp(x), fade(s, start, dur) → 0..1, fade_out(s, end, dur)
 - save(img, "poster.png") · music(seconds, "calm|happy|epic|tech|sad") → background music
 - AI IMAGES (real photo-realistic pictures, free & unlimited, on the user's GPU): bg = await ai_image("detailed English prompt", 1280, 720) → RGBA image of that size; imgs = await ai_images([p1, p2, p3], 1280, 720). Prompts: English, concrete subject + setting + light + camera/style ("cinematic photo of …, golden hour, 35mm"). The AI cannot write text: never ask it for words/logos. Put NO text on pictures/videos unless the user asked for text; if they did, add it with stack()/text() on top. Call ai_image only at the top level (never inside render()). If it raises "need WebGPU", draw the scene with the design kit instead.
+- STYLES: ai_image(prompt, w, h, style="photo|cinematic|anime|illustration|digital_art|3d|product|portrait|landscape|concept|character|watercolor|oil|pixel|logo|sketch") (auto-picked from the prompt if omitted).
+- EDIT A PICTURE (user's attached image or an earlier one): out = await ai_edit("photo.jpg", "English description of the WHOLE wanted result", strength=0.5) — 0.25 small touch-up, 0.5 restyle keeping the layout, 0.75 big change; style= works too. Better quality / bigger: await ai_upscale(img, 2) (AI adds real detail). Cut-out: await remove_bg(img) → transparent PNG. await depth_map(img) → depth.
+- PHOTO → VIDEO: await animate_image("photo.jpg" or img, seconds=6, motion="push|pull|pan_left|pan_right|rise|orbit", music="calm") → 2.5D camera move (near objects move more than the background).
+- VOICE-OVER (only when asked for narration/voice): v = await speech("text in the user's language", gender="female|male", speed=1.0, style="neutral|calm|lively") → WAV; cinematic(imgs, voice=v, music="calm") or animate_image(img, voice=v) mixes it under the music.
 - kenburns(img, t, (W, H), zoom=(1.0, 1.15), pan=(0.3, 0)) → slow cinematic zoom/pan frame of a photo; crossfade(a, b, k).
-- REALISTIC VIDEO: imgs = await ai_scenes(subject, shots) makes consistent AI scenes (same subject + same style + same seed in every shot); cinematic(imgs, music="epic") turns them into one film: shared colour grade, a wide push-in and a close-up per picture, fog, dust, letterbox bars, crossfades (titles=[…] only if the user asked for text).
+- REALISTIC VIDEO: imgs = await ai_scenes(subject, shots) makes consistent AI scenes (same subject + same style + same seed in every shot, plus a depth map each); cinematic(imgs, music="epic") turns them into one film: shared colour grade, 2.5D depth camera moves (wide push-in + close-up per picture), fog, dust, letterbox bars, crossfades (titles=[…] only if the user asked for text). Options: size=(1280,720)|(720,1280) vertical|(1080,1080), seconds=…
 - VIDEO: animate(render, seconds=10, fps=30, name="video.mp4", music="calm") calls render(t, s) per frame (t 0→1, s seconds) and saves the MP4. Or vid = Video("v.mp4", fps=30, audio=…); vid.add(img); vid.close(). Max 1280x720, ≤ 20 s; never ffmpeg/cv2/moviepy.
 Example (realistic video):
 \`\`\`
@@ -239,14 +243,14 @@ def render(t, s):
     return img
 animate(render, seconds=6, music="epic")
 \`\`\``);
-        return parts.join('\n\n') + memoryPrompt();
+        return parts.join('\n\n') + memoryPrompt() + permsPrompt();
     }
     const MODE_NOTE = {
         doc: 'DOCUMENT MODE is on: answer this request with ONE nexus-doc block (a real file), never with plain text. Pick the best format yourself: slides/presentation/sunum/deck → "pptx"; spreadsheet, table, budget, list of records, schedule, calculations → "xlsx"; if the user explicitly says PDF → "pdf"; anything else (report, essay, article, letter, petition, CV, proposal, plan, guide, contract, notes…) → "docx". If the user names a format, use it. Make the content complete, specific, well structured and professional. If the message is only a follow-up change, output the full updated document.',
-        visual: 'IMAGE MODE is on: create the picture(s) with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Görselini hazırlıyorum." — never mention code) — the picture only exists after the code has run, so never say it is ready before you see the run result. Default: the PURE AI picture — img = await ai_image("detailed English prompt", W, H); save(img, "name.png") — with NO text, titles, labels, cards or watermarks on it. Add text ONLY when the user explicitly asks for words on it (a title, slogan, name, date, price, caption, or a poster/flyer/banner/ad/invitation/thumbnail with text); then use stack()/text() with max_width and a dark glass card fill=(0,0,0,110) behind it, fully inside the image. Pure graphics (logos, icons, charts, patterns, infographics) → design kit only. Sizes: social post 1080x1080 / 1080x1350, banner or thumbnail 1280x720, poster 1080x1350. Text never overlaps (stack) and never overflows (max_width). Save PNG with save(img, "name.png"). If it fails, fix it and run again. Your final answer is 1–2 sentences about the picture — never mention or show code.',
+        visual: 'IMAGE MODE is on: create the picture(s) with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Görselini hazırlıyorum." — never mention code) — the picture only exists after the code has run, so never say it is ready before you see the run result. Default: the PURE AI picture — img = await ai_image("detailed English prompt", W, H); save(img, "name.png") — with NO text, titles, labels, cards or watermarks on it. Add text ONLY when the user explicitly asks for words on it (a title, slogan, name, date, price, caption, or a poster/flyer/banner/ad/invitation/thumbnail with text); then use stack()/text() with max_width and a dark glass card fill=(0,0,0,110) behind it, fully inside the image. Pure graphics (logos, icons, charts, patterns, infographics) → design kit only. Sizes: social post 1080x1080 / 1080x1350, banner or thumbnail 1280x720, poster 1080x1350. Text never overlaps (stack) and never overflows (max_width). Save PNG with save(img, "name.png"). If the user ATTACHED a picture and wants it changed/restyled/improved, work on that file: ai_edit(file, prompt, strength) / ai_upscale / remove_bg — not a new ai_image. If it fails, fix it and run again. Your final answer is 1–2 sentences about the picture — never mention or show code.',
         search: 'WEB SEARCH MODE is on: research like an analyst. Start from the attached real-time search results / live data; if they are not enough, use nexus-search with better or more specific queries and nexus-fetch to read the key pages (official sources first) before answering. Answer from the results. Lead with the direct answer (numbers, dates, names), then the important details. Mention how recent the information is. If the results do not contain the answer, say so honestly and give your best knowledge clearly marked as possibly outdated.',
         code: 'CODE MODE is on: act as a senior software engineer. Give complete, working, production-quality code (no placeholders like "..." or "rest of code"), with the file name as a heading above each file, correct imports, error handling and short comments. Briefly explain the approach first. Websites, games, dashboards, tools and UI → a nexus-app block (live panel, tested automatically). Python code → test it in the terminal (nexus-run) when it can run there; JavaScript/TypeScript logic → test it with nexus-js; fix failures before answering. Look up current library APIs with nexus-search when unsure. When fixing code, show the full corrected code and explain the bug.',
-        video: 'VIDEO MODE is on: create the video with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Videonu hazırlıyorum." — never mention code) — the video only exists after the code has run, so never say it is ready before you see the run result. Default = a realistic cinematic video in two steps: (1) AI scenes — write ONE detailed English description of the main subject (look, colours, materials) as subject, and 3–4 English shot descriptions that tell one continuous story with the SAME subject (establishing wide shot, medium shot, close-up detail, final hero shot; only camera angle, distance and setting change), then imgs = await ai_scenes(subject, shots); (2) cinematic(imgs, music="calm|happy|epic|tech|sad") — NO titles/text by default; pass titles=[…] (user\'s language) ONLY if the user explicitly asks for text, titles or a name. Only for abstract/kinetic-typography/logo animations use animate(render, …) with the design kit. If ai_image raises "need WebGPU", build the video with animate() and the design kit instead. If it fails, fix it and run again. Your final answer is 1–2 sentences about the video — never mention or show code.',
+        video: 'VIDEO MODE is on: create the video with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Videonu hazırlıyorum." — never mention code) — the video only exists after the code has run, so never say it is ready before you see the run result. Default = a realistic cinematic video in two steps: (1) AI scenes — write ONE detailed English description of the main subject (look, colours, materials) as subject, and 3–4 English shot descriptions that tell one continuous story with the SAME subject (establishing wide shot, medium shot, close-up detail, final hero shot; only camera angle, distance and setting change), then imgs = await ai_scenes(subject, shots); (2) cinematic(imgs, music="calm|happy|epic|tech|sad") — NO titles/text by default; pass titles=[…] (user\'s language) ONLY if the user explicitly asks for text, titles or a name. If the user ATTACHED a photo to bring to life, use await animate_image(file, motion=…) (several photos: animate each or cinematic(list of PIL images)). Narration only when asked: v = await speech(text) then cinematic(imgs, voice=v). Only for abstract/kinetic-typography/logo animations use animate(render, …) with the design kit. If ai_image raises "need WebGPU", build the video with animate() and the design kit instead. If it fails, fix it and run again. Your final answer is 1–2 sentences about the video — never mention or show code.',
         think: 'DEEP THINKING MODE is on: think carefully and systematically. Break the problem down, consider alternatives and edge cases, verify calculations, then give a clear, well-justified final answer with the key reasoning steps (not the full scratch work).'
     };
 
@@ -1049,7 +1053,7 @@ animate(render, seconds=6, music="epic")
         const bar = document.createElement('div'); bar.className = 'msg-actions';
         const mk = (ic, label, fn) => { const b = document.createElement('button'); b.className = 'msg-action'; b.innerHTML = icon(ic) + `<span>${esc(label)}</span>`; b.onclick = fn; bar.appendChild(b); return b; };
         const copyBtn = mk('copy', t('copy'), () => navigator.clipboard.writeText(text).then(() => { copyBtn.querySelector('span').textContent = t('copied'); setTimeout(() => (copyBtn.querySelector('span').textContent = t('copy')), 1600); }));
-        if ('speechSynthesis' in window) mk('volume', t('readAloud'), () => speak(text, true));
+        if (window.NexusTTS || 'speechSynthesis' in window) mk('volume', t('readAloud'), () => (window.NexusTTS && window.NexusTTS.speaking) ? stopSpeaking() : speak(text, true));
         if (text.length > 280 || /\n\|.+\|/.test(text)) {
             const exp = async (type, btn) => {
                 btn.disabled = true;
@@ -1476,7 +1480,7 @@ animate(render, seconds=6, music="epic")
         await ensureCompact(body);
         let extra = '';
         let sources = null;
-        const doSearch = !!text && mode !== 'image' && (mode === 'search' || (!files.length && needsAutoSearch(text)));
+        const doSearch = !!text && mode !== 'image' && agentPerms().search !== false && (mode === 'search' || (!files.length && needsAutoSearch(text)));
         if (doSearch) {
             body.innerHTML = `<div class="web-search-badge"><svg width="12" height="12"><use href="#icon-search"/></svg> ${esc(t('searching'))}</div>`;
             const query = await searchQueryFor(text);
@@ -1645,7 +1649,59 @@ animate(render, seconds=6, music="epic")
     }
 
     const MAX_RUNS = 12;
+    // ------------------------------------------------------- agent permissions, confirmations and action log
+    const PERM_KEY = 'nexusAgentPerms';
+    const PERM_DEFAULT = { search: true, python: true, js: true, app: true, ai: true, confirm: true };
+    function agentPerms() { try { return Object.assign({}, PERM_DEFAULT, JSON.parse(localStorage.getItem(PERM_KEY)) || {}); } catch (e) { return Object.assign({}, PERM_DEFAULT); } }
+    function setAgentPerms(p) { try { localStorage.setItem(PERM_KEY, JSON.stringify(p)); } catch (e) { } }
+    function permsPrompt() {
+        const p = agentPerms();
+        const off = [['search', 'nexus-search / nexus-fetch (web)'], ['python', 'nexus-run / nexus-sh (terminal)'], ['js', 'nexus-js'], ['app', 'nexus-app'], ['ai', 'on-device AI models (ai_image, ai_edit, speech, …)']].filter(([k]) => p[k] === false).map(x => x[1]);
+        return off.length ? '\n\nDISABLED BY THE USER (never use, answer without them): ' + off.join(', ') + '.' : '';
+    }
+    const TOOL_KEY = { python: 'python', sh: 'python', js: 'js', search: 'search', fetch: 'search', app: 'app' };
+    // code that could send data out of the browser, or delete files → ask the user first
+    const RISKY_NET = /\b(pyfetch|open_url|requests\.(get|post|put|delete|patch)|urllib\.request|http\.client|XMLHttpRequest|WebSocket|websocket|socket\.socket|js\.fetch|navigator\.sendBeacon|smtplib)\b|\bcurl\s|\bwget\s/;
+    const RISKY_DEL = /\brm\s+(-[a-zA-Z]*\s+)*[^\s|;&]+|\bshutil\.rmtree\b|\bos\.(remove|unlink|rmdir)\b|\bPath\([^)]*\)\.unlink\b/;
+    function confirmTool(body, i, kind) {
+        return new Promise(resolve => {
+            const box = document.createElement('div');
+            box.className = 'tool-confirm';
+            box.innerHTML = `<div class="tc-text">${ico('alert', 16)} <span>${esc(kind === 'del' ? t('confirmDel') : t('confirmNet'))}</span></div><div class="tc-btns"><button type="button" class="tc-no">${esc(t('deny'))}</button><button type="button" class="tc-yes">${esc(t('allow'))}</button></div>`;
+            const anchor = body.querySelector(`[data-run="${i}"]`);
+            (anchor && anchor.parentNode ? anchor.parentNode : body).insertBefore(box, anchor || null);
+            const done = ok => { box.remove(); if (abortCtl) abortCtl.signal.removeEventListener('abort', onAbort); resolve(ok); };
+            const onAbort = () => done(false);
+            if (abortCtl) abortCtl.signal.addEventListener('abort', onAbort);
+            box.querySelector('.tc-yes').onclick = () => done(true);
+            box.querySelector('.tc-no').onclick = () => done(false);
+            scrollToBottom();
+        });
+    }
+    function logRun(lang, seg, r) {
+        if (!window.NexusLog || !r) return;
+        const first = String(seg.body || '').split('\n').map(x => x.trim()).filter(x => x && !x.startsWith('#') && !/^from |^import /.test(x))[0] || '';
+        window.NexusLog.add(lang, first.slice(0, 120) + (r.error ? ' → ' + String(r.error).split('\n')[0].slice(0, 80) : ''), r.status === 'ok' ? 'ok' : r.status || 'error');
+    }
     async function executeTool(assistant, i, seg, body, ctx) {
+        const lang = seg.lang;
+        const perm = agentPerms();
+        const key = TOOL_KEY[lang];
+        if (key && perm[key] === false) {
+            const r = assistant.runs[i] = { kind: lang, status: 'error', error: '[NEXUS] ' + t('toolOff') + ' — the user disabled this tool in Settings. Do not use it again; answer without it.' };
+            refreshRunCard(body, assistant, i); logRun(lang, seg, r); return;
+        }
+        if ((lang === 'python' || lang === 'sh' || lang === 'js') && perm.confirm !== false) {
+            const kind = RISKY_NET.test(seg.body) ? 'net' : (lang !== 'js' && RISKY_DEL.test(seg.body) && !/\brm\s+(-f\s+)?\/tmp\//.test(seg.body)) ? 'del' : null;
+            if (kind && !(await confirmTool(body, i, kind))) {
+                const r = assistant.runs[i] = { kind: lang, status: 'error', error: '[NEXUS] The user did not allow this ' + (kind === 'del' ? 'file deletion' : 'network access') + '. Do it without that, or explain what you would need.' };
+                refreshRunCard(body, assistant, i); logRun(lang, seg, r); return;
+            }
+        }
+        try { return await executeToolInner(assistant, i, seg, body, ctx); }
+        finally { logRun(lang, seg, assistant.runs[i]); }
+    }
+    async function executeToolInner(assistant, i, seg, body, ctx) {
         const lang = seg.lang;
         if (lang === 'python' || lang === 'sh') {
             if (!window.NexusPy) { assistant.runs[i] = { kind: lang, status: 'error', error: 'The terminal is not available in this browser.' }; refreshRunCard(body, assistant, i); return; }
@@ -1808,23 +1864,19 @@ animate(render, seconds=6, music="epic")
 
     // ============================================================ SPEECH
     function speak(text, force) {
-        if (!('speechSynthesis' in window) || (!settings.isSpeechEnabled && !force)) return;
+        if (!settings.isSpeechEnabled && !force) return;
+        if (window.NexusTTS) { window.NexusTTS.speak(text, { fallbackLang: LANG.base }).catch(e => console.warn('[tts]', e)); return; }
+        if (!('speechSynthesis' in window)) return;
         window.speechSynthesis.cancel();
         const clean = String(text)
             .replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]+`/g, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-            .replace(/^#{1,6}\s+/gm, '').replace(/(\*\*|__|\*|_|~~)(.+?)\1/g, '$2').replace(/^\s*>\s?/gm, '').replace(/^\s*[-*+]\s+/gm, '').replace(/^\s*\d+\.\s+/gm, '')
-            .replace(/\|/g, ' ').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim();
+            .replace(/^#{1,6}\s+/gm, '').replace(/(\*\*|__|\*|_|~~)(.+?)\1/g, '$2').replace(/\s+/g, ' ').trim();
         if (!clean) return;
         const utt = new SpeechSynthesisUtterance(clean.slice(0, 4000));
         utt.lang = LANG.tag;
-        const go = () => {
-            const voices = speechSynthesis.getVoices();
-            const v = voices.find(v => v.lang === LANG.tag) || voices.find(v => v.lang.toLowerCase().startsWith(LANG.base));
-            if (v) utt.voice = v;
-            speechSynthesis.speak(utt);
-        };
-        if (!speechSynthesis.getVoices().length) speechSynthesis.onvoiceschanged = () => { speechSynthesis.onvoiceschanged = null; go(); }; else go();
+        speechSynthesis.speak(utt);
     }
+    function stopSpeaking() { try { window.NexusTTS ? window.NexusTTS.stop() : speechSynthesis.cancel(); } catch (e) { } }
     let recognition = null, isListening = false, speechTimeout = null;
     function initVoiceRecognition() {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1914,13 +1966,46 @@ animate(render, seconds=6, music="epic")
         temperatureRange.value = settings.temperature; $('temperatureValue').textContent = Number(settings.temperature).toFixed(1);
         speechToggle.checked = settings.isSpeechEnabled; updateSpeechStatus(settings.isSpeechEnabled);
         renderMemoryList();
+        openExtraSettings();
         showModal('settingsModal');
     });
+    // ---- voice, agent tools, models and action log (settings)
+    let modelsOff = null;
+    function ttsFormPrefs() { return { gender: $('ttsGender').value, style: $('ttsStyle').value, speed: parseFloat($('ttsSpeed').value) || 1, engine: $('ttsEngine').value }; }
+    function showVoiceInfo() {
+        if (!window.NexusTTS) return;
+        const info = window.NexusTTS.voiceInfo(LANG.base);
+        const g = $('ttsGender').value;
+        const list = info[g] && info[g].length ? info[g] : null;
+        $('ttsVoiceInfo').textContent = (list ? list[0] : t('vNone')) + ' · ' + t('vNote');
+    }
+    function renderLog() {
+        const ul = $('actionLog'); if (!ul || !window.NexusLog) return;
+        const items = window.NexusLog.list().slice(-40).reverse();
+        ul.innerHTML = items.length ? items.map(x => `<li class="log-${x.st === 'ok' ? 'ok' : 'err'}"><span class="log-t">${new Date(x.t).toLocaleTimeString(LANG.tag, { hour: '2-digit', minute: '2-digit' })}</span><b>${esc(x.tool)}</b><span class="log-s">${esc(x.s)}</span></li>`).join('') : `<li>${esc(t('logEmpty'))}</li>`;
+    }
+    function openExtraSettings() {
+        if (window.NexusTTS) { const p = window.NexusTTS.prefs(); $('ttsGender').value = p.gender; $('ttsStyle').value = p.style; $('ttsSpeed').value = p.speed; $('ttsSpeedVal').textContent = Number(p.speed).toFixed(2); $('ttsEngine').value = p.engine; showVoiceInfo(); }
+        const perm = agentPerms();
+        document.querySelectorAll('#settingsModal [data-perm]').forEach(cb => { cb.checked = perm[cb.dataset.perm] !== false; });
+        if (window.NexusModels) { window.NexusModels.renderPanel($('modelsPanel')); if (!modelsOff) modelsOff = window.NexusModels.on(() => { if ($('settingsModal').classList.contains('visible') && $('modelsSec').open) window.NexusModels.renderPanel($('modelsPanel')); }); }
+        renderLog();
+    }
+    if ($('ttsSpeed')) {
+        $('ttsSpeed').addEventListener('input', () => { $('ttsSpeedVal').textContent = Number($('ttsSpeed').value).toFixed(2); });
+        $('ttsGender').addEventListener('change', showVoiceInfo);
+        $('ttsTest').addEventListener('click', () => { if (window.NexusTTS) { if (window.NexusTTS.speaking) window.NexusTTS.stop(); else window.NexusTTS.speak(t('vTestText'), Object.assign(ttsFormPrefs(), { lang: LANG.ui || LANG.base })); } else speak(t('vTestText'), true); });
+        $('logClear').addEventListener('click', () => { window.NexusLog && window.NexusLog.clear(); renderLog(); });
+    }
     $('settings-save-btn').addEventListener('click', () => {
         settings.model = modelSelect.value;
         settings.temperature = parseFloat(temperatureRange.value);
         settings.isSpeechEnabled = speechToggle.checked;
-        if (!settings.isSpeechEnabled && 'speechSynthesis' in window) speechSynthesis.cancel();
+        if (!settings.isSpeechEnabled) stopSpeaking();
+        if (window.NexusTTS && $('ttsGender')) window.NexusTTS.setPrefs(ttsFormPrefs());
+        const perm = agentPerms();
+        document.querySelectorAll('#settingsModal [data-perm]').forEach(cb => { perm[cb.dataset.perm] = cb.checked; });
+        setAgentPerms(perm);
         saveSettings(); hideModal('settingsModal');
     });
     $('settings-cancel-btn').addEventListener('click', () => hideModal('settingsModal'));
@@ -1948,7 +2033,7 @@ animate(render, seconds=6, music="epic")
     sidebarToggle.addEventListener('click', () => (sidebar.classList.contains('open') ? closeSidebar() : openSidebar()));
     mobOverlay.addEventListener('click', closeSidebar);
     window.addEventListener('resize', () => { if (window.innerWidth > 768) closeSidebar(); });
-    window.addEventListener('beforeunload', () => { try { speechSynthesis.cancel(); } catch (e) {} });
+    window.addEventListener('beforeunload', () => stopSpeaking());
 
     // ============================================================== INIT
     function init() {
@@ -1956,7 +2041,8 @@ animate(render, seconds=6, music="epic")
         setTheme((localStorage.getItem('theme') || 'dark') === 'dark');
         loadSettings();
         initVoiceRecognition();
-        try { speechSynthesis.cancel(); } catch (e) {}
+        stopSpeaking();
+        document.addEventListener('visibilitychange', () => document.body.classList.toggle('page-hidden', document.hidden));
         initAuth();
         if (window.innerWidth > 768) userInput.focus();
     }

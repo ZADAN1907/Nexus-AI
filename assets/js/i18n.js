@@ -612,6 +612,32 @@
         es: { artPreview: 'Vista previa', artCode: 'Código', improve: 'Mejorar', fixIt: 'Arreglar', close: 'Cerrar', appOpen: 'Abrir', appTesting: 'Probando en un navegador real…', appOk: 'Probado · sin errores', appErr: 'Errores encontrados', memSaved: 'Guardado en memoria', memTitle: 'Memoria', deriveTitle: 'Crear a partir de esto:', d_pptx: 'Diapositivas', d_docx: 'Informe', d_video: 'Vídeo', d_poster: 'Póster', d_web: 'Página web', d_chart: 'Gráfico', reviewing: 'Revisando el resultado…' }
     };
     Object.keys(AGENT).forEach(k => { if (STRINGS[k]) Object.assign(STRINGS[k], AGENT[k]); });
+    const V51 = {
+        en: { vSettings: 'Voice', vGender: 'Voice', vFemale: 'Female', vMale: 'Male', vSpeed: 'Speed', vStyle: 'Speaking style', vsNeutral: 'Natural', vsCalm: 'Calm', vsLively: 'Lively', vsExpressive: 'Expressive',
+              vEngine: 'Engine', veAuto: 'Natural AI voice (on device)', veSystem: 'Browser voice', vTest: 'Listen', vTestText: 'Hello! I am Nexus. This voice is generated entirely on your device.',
+              vNote: 'Voices are downloaded once on first use (≈60 MB).', vNone: 'no neural voice — system voice',
+              toolsTitle: 'Agent tools', tlSearch: 'Web search & page reading', tlPython: 'Python / bash terminal', tlJs: 'JavaScript runner', tlApp: 'Live app panel', tlAi: 'On-device AI models (image, video, voice)', tlConfirm: 'Ask before code sends data out or deletes files',
+              modelsTitle: 'Models', logTitle: 'Action log', logEmpty: 'No actions yet.', logClear: 'Clear log',
+              confirmNet: 'This code can send data to the internet. Run it?', confirmDel: 'This code deletes files. Run it?', allow: 'Run', deny: 'Block', toolOff: 'This tool is turned off in Settings' },
+        tr: { vSettings: 'Ses', vGender: 'Ses', vFemale: 'Kadın', vMale: 'Erkek', vSpeed: 'Hız', vStyle: 'Konuşma stili', vsNeutral: 'Doğal', vsCalm: 'Sakin', vsLively: 'Canlı', vsExpressive: 'Etkileyici',
+              vEngine: 'Ses motoru', veAuto: 'Doğal yapay zekâ sesi (cihazda)', veSystem: 'Tarayıcı sesi', vTest: 'Dinle', vTestText: 'Merhaba! Ben Nexus. Bu ses tamamen senin cihazında üretiliyor.',
+              vNote: 'Sesler ilk kullanımda bir kez indirilir (yaklaşık 60 MB).', vNone: 'yapay zekâ sesi yok, sistem sesi kullanılır',
+              toolsTitle: 'Agent araçları', tlSearch: 'Web araması ve sayfa okuma', tlPython: 'Python / bash terminali', tlJs: 'JavaScript çalıştırıcı', tlApp: 'Canlı uygulama paneli', tlAi: 'Cihazdaki yapay zekâ modelleri (görsel, video, ses)', tlConfirm: 'Kod dışarı veri gönderecekse veya dosya silecekse önce sor',
+              modelsTitle: 'Modeller', logTitle: 'İşlem kaydı', logEmpty: 'Henüz işlem yok.', logClear: 'Kaydı temizle',
+              confirmNet: 'Bu kod internete veri gönderebilir. Çalıştırılsın mı?', confirmDel: 'Bu kod dosya siliyor. Çalıştırılsın mı?', allow: 'Çalıştır', deny: 'Engelle', toolOff: 'Bu araç Ayarlar’da kapalı' },
+        de: { vSettings: 'Stimme', vFemale: 'Weiblich', vMale: 'Männlich', vSpeed: 'Tempo', vTest: 'Anhören', vTestText: 'Hallo! Ich bin Nexus. Diese Stimme entsteht vollständig auf deinem Gerät.', modelsTitle: 'Modelle', logTitle: 'Aktionsprotokoll' },
+        fr: { vSettings: 'Voix', vFemale: 'Femme', vMale: 'Homme', vSpeed: 'Vitesse', vTest: 'Écouter', vTestText: 'Bonjour ! Je suis Nexus. Cette voix est générée entièrement sur votre appareil.', modelsTitle: 'Modèles', logTitle: 'Journal des actions' },
+        es: { vSettings: 'Voz', vFemale: 'Mujer', vMale: 'Hombre', vSpeed: 'Velocidad', vTest: 'Escuchar', vTestText: '¡Hola! Soy Nexus. Esta voz se genera completamente en tu dispositivo.', modelsTitle: 'Modelos', logTitle: 'Registro de acciones' },
+        ar: { vSettings: 'الصوت', vFemale: 'أنثى', vMale: 'ذكر', vTest: 'استمع', vTestText: 'مرحبا! أنا نيكسوس. يتم إنشاء هذا الصوت بالكامل على جهازك.' },
+        zh: { vSettings: '语音', vFemale: '女声', vMale: '男声', vTest: '试听', vTestText: '你好！我是 Nexus。这个声音完全在你的设备上生成。' },
+        ru: { vSettings: 'Голос', vFemale: 'Женский', vMale: 'Мужской', vTest: 'Прослушать', vTestText: 'Привет! Я Nexus. Этот голос создаётся полностью на вашем устройстве.' },
+        it: { vSettings: 'Voce', vFemale: 'Donna', vMale: 'Uomo', vTest: 'Ascolta', vTestText: 'Ciao! Sono Nexus. Questa voce è generata interamente sul tuo dispositivo.' },
+        pt: { vSettings: 'Voz', vFemale: 'Feminina', vMale: 'Masculina', vTest: 'Ouvir', vTestText: 'Olá! Eu sou o Nexus. Esta voz é gerada inteiramente no seu dispositivo.' },
+        ja: { vSettings: '音声', vFemale: '女性', vMale: '男性', vTest: '試聴', vTestText: 'こんにちは！私はネクサスです。この声はあなたのデバイス上で生成されています。' },
+        ko: { vSettings: '음성', vFemale: '여성', vMale: '남성', vTest: '듣기', vTestText: '안녕하세요! 저는 넥서스입니다. 이 목소리는 기기에서 직접 만들어집니다.' }
+    };
+    Object.keys(V51).forEach(k => { if (STRINGS[k]) Object.assign(STRINGS[k], V51[k]); });
+
 
     function detect() {
         const list = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'en'])

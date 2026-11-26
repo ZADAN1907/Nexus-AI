@@ -11,6 +11,8 @@ const MODELS = [
     ['vae_decoder', 'vae_decoder/model.onnx', 95, { freeDimensionOverrides: { batch_size: 1, num_channels_latent: 4 } }]
 ];
 const TOTAL_MB = MODELS.reduce((a, m) => a + m[2], 0);
+const ENCODER = ['vae_encoder', 'vae_encoder/model.onnx', 66, { freeDimensionOverrides: { batch_size: 1, num_channels: 3 } }];
+let encoderP = null;
 
 let loading = null;
 let queue = Promise.resolve();
@@ -75,10 +77,51 @@ export function load(onProgress = () => {}) {
             onProgress(`AI model hazırlanıyor (${key})…`);
             sessions[key] = await ort.InferenceSession.create(buf, { ...opt, ...extra, ...(key === 'text_encoder' ? { preferredOutputLocation: { last_hidden_state: 'gpu-buffer' } } : {}) });
         }
-        return { ort, tok, sessions };
+        return { ort, tok, sessions, opt };
     })();
     loading.catch(() => { loading = null; });
     return loading;
+}
+
+// VAE encoder: only needed for image-to-image / editing / AI upscale, so it is downloaded on first use
+function encoder(onProgress) {
+    if (encoderP) return encoderP;
+    encoderP = (async () => {
+        const { ort, opt } = await load(onProgress);
+        const buf = await fetchCached(BASE + ENCODER[1], (bytes, cached, total) => {
+            if (!cached) onProgress(`Düzenleme modeli indiriliyor (bir kez, ~66 MB)… ${total ? Math.round(bytes / total * 100) : 0}%`);
+        });
+        return ort.InferenceSession.create(buf, { ...opt, ...ENCODER[3] });
+    })();
+    encoderP.catch(() => { encoderP = null; });
+    return encoderP;
+}
+
+// sigma of the Euler scheduler for a training timestep (scaled-linear betas, as in SD 2.x / SD-Turbo)
+const ALPHAS = (() => {
+    const a = new Float64Array(1000); let prod = 1;
+    for (let i = 0; i < 1000; i++) { const b = Math.pow(Math.sqrt(0.00085) + (Math.sqrt(0.012) - Math.sqrt(0.00085)) * i / 999, 2); prod *= 1 - b; a[i] = prod; }
+    return a;
+})();
+const sigmaAt = t => Math.sqrt((1 - ALPHAS[t]) / ALPHAS[t]);
+
+async function imageToTensor(bytes, w, h) {
+    const bmp = await createImageBitmap(new Blob([bytes]));
+    const cv = new OffscreenCanvas(w, h);
+    const c = cv.getContext('2d');
+    // cover-crop to w x h
+    const s = Math.max(w / bmp.width, h / bmp.height);
+    const dw = bmp.width * s, dh = bmp.height * s;
+    c.drawImage(bmp, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    bmp.close && bmp.close();
+    const px = c.getImageData(0, 0, w, h).data;
+    const out = new Float32Array(3 * w * h);
+    for (let i = 0; i < w * h; i++) {
+        out[i] = px[i * 4] / 127.5 - 1;
+        out[w * h + i] = px[i * 4 + 1] / 127.5 - 1;
+        out[2 * w * h + i] = px[i * 4 + 2] / 127.5 - 1;
+    }
+    return out;
 }
 
 function rng(seed) {
@@ -87,14 +130,16 @@ function rng(seed) {
 }
 
 // Generate one image. width/height are rounded to multiples of 64 (SD-Turbo works best around 512).
+// With `init` (PNG/JPEG bytes) it edits that picture instead (image-to-image): strength 0 = keep, 1 = redraw.
 // Returns PNG bytes (ArrayBuffer).
-export function generate({ prompt, width = 512, height = 512, seed } = {}, onProgress = () => {}) {
+export function generate({ prompt, width = 512, height = 512, seed, init = null, strength = 0.55 } = {}, onProgress = () => {}) {
     const job = queue.then(() => run());
     queue = job.catch(() => {});
     return job;
     async function run() {
         const { ort, tok, sessions } = await load(onProgress);
-        onProgress('AI görsel oluşturuluyor…');
+        const enc0 = init ? await encoder(onProgress) : null;
+        onProgress(init ? 'AI görsel düzenleniyor…' : 'AI görsel oluşturuluyor…');
         const w = Math.max(256, Math.min(768, Math.round(width / 64) * 64));
         const h = Math.max(256, Math.min(768, Math.round(height / 64) * 64));
         const { input_ids } = await tok(String(prompt || '').slice(0, 600), { padding: 'max_length', max_length: 77, truncation: true, return_tensor: false });
@@ -103,13 +148,25 @@ export function generate({ prompt, width = 512, height = 512, seed } = {}, onPro
         const hidden = enc.last_hidden_state;
         const shape = [1, 4, h / 8, w / 8];
         const n = shape.reduce((a, b) => a * b, 1);
-        const sigma = 14.6146, vaeScale = 0.18215;
+        const vaeScale = 0.18215;
         const rand = rng(seed == null ? (Math.random() * 2 ** 31) | 0 : seed);
+        const gauss = () => Math.sqrt(-2 * Math.log(rand() || 1e-9)) * Math.cos(2 * Math.PI * rand());
+        let t = 999, sigma = 14.6146;
         const lat = new Float32Array(n);
-        for (let i = 0; i < n; i++) lat[i] = Math.sqrt(-2 * Math.log(rand() || 1e-9)) * Math.cos(2 * Math.PI * rand()) * sigma;
+        if (enc0) {
+            const st = Math.max(0.05, Math.min(1, Number(strength) || 0.55));
+            t = Math.max(1, Math.min(999, Math.round(999 * st)));
+            sigma = t === 999 ? 14.6146 : sigmaAt(t);
+            const pix = await imageToTensor(init, w, h);
+            const eo = await enc0.run({ sample: new ort.Tensor('float32', pix, [1, 3, h, w]) });
+            const z = (eo.latent_sample || Object.values(eo)[0]).data;
+            for (let i = 0; i < n; i++) lat[i] = z[i] * vaeScale + gauss() * sigma;
+        } else {
+            for (let i = 0; i < n; i++) lat[i] = gauss() * sigma;
+        }
         const div = Math.sqrt(sigma * sigma + 1);
         const scaled = lat.map(v => v / div);
-        const out = await sessions.unet.run({ sample: new ort.Tensor('float32', scaled, shape), timestep: new ort.Tensor('int64', [BigInt(999)], [1]), encoder_hidden_states: hidden });
+        const out = await sessions.unet.run({ sample: new ort.Tensor('float32', scaled, shape), timestep: new ort.Tensor('int64', [BigInt(t)], [1]), encoder_hidden_states: hidden });
         const eps = (out.out_sample || Object.values(out)[0]).data;
         try { hidden.dispose && hidden.dispose(); } catch (e) { }
         const den = new Float32Array(n);
