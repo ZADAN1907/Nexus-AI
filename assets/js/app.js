@@ -712,11 +712,91 @@ animate(render, seconds=6, music="epic")
         return el;
     }
     function refreshRunCard(body, m, i) {
+        const segs = splitBlocks(m.content, true).filter(x => x.kind === 'run');
         const old = body.querySelector(`[data-run="${i}"]`);
-        const seg = splitBlocks(m.content, true).filter(x => x.kind === 'run')[i];
-        if (old && seg) old.replaceWith(toolCard(seg, m, i));
+        if (old && segs[i]) old.replaceWith(toolCard(segs[i], m, i));
+        // earlier picture/video attempts are hidden once a newer one is on its way
+        if (segs[i] && isMediaRun(segs[i], m)) for (let k = 0; k < i; k++) {
+            const o = body.querySelector(`[data-run="${k}"]`);
+            if (o && isMediaRun(segs[k], m)) o.replaceWith(toolCard(segs[k], m, k));
+        }
     }
-    function toolCard(seg, m, i) { return seg.lang === 'app' && A ? appCard(seg, m, i) : runCard(seg, m, i); }
+    function toolCard(seg, m, i) { return seg.lang === 'app' && A ? appCard(seg, m, i) : isMediaRun(seg, m) ? mediaCard(seg, m, i) : runCard(seg, m, i); }
+
+    // ------------------------------------------------------- pictures & videos: no code, just a "creating…" card
+    const MEDIA_RE = /\b(ai_images?|slideshow|animate|Video|save_video|canvas|kenburns)\s*\(|\.(png|jpe?g|webp|gif|mp4)\b/;
+    function isMediaRun(seg, m) {
+        if (!seg || seg.lang !== 'python') return false;
+        return m.mode === 'visual' || m.mode === 'video' || MEDIA_RE.test(seg.body || '');
+    }
+    function mediaKind(seg, m) {
+        return m.mode === 'video' || /\b(slideshow|animate|Video|save_video)\s*\(|\.(mp4|gif)\b/.test(seg.body || '') ? 'video' : 'image';
+    }
+    function mediaText(kind, live, st, m) {
+        const tr = LANG.base === 'tr';
+        const L = tr ? { image: 'Görsel oluşturuluyor', video: 'Video oluşturuluyor', fix: 'Son rötuşlar yapılıyor', model: 'Yapay zekâ modeli hazırlanıyor', dl: 'Yapay zekâ modeli indiriliyor (yalnızca ilk sefer)', frames: 'Video işleniyor' }
+            : { image: 'Creating image', video: 'Creating video', fix: 'Applying final touches', model: 'Preparing the AI model', dl: 'Downloading the AI model (first time only)', frames: 'Rendering video' };
+        let title = st.status === 'error' ? L.fix : L[kind], sub = '', pct = null;
+        const s = String(live || '');
+        let mm;
+        if (/indiriliyor|Downloading/i.test(s) && (mm = /(\d+)%/.exec(s))) { sub = L.dl; pct = +mm[1]; }
+        else if (/AI model/i.test(s)) sub = L.model;
+        else if ((mm = /AI görsel (\d+)\/(\d+)/.exec(s))) { sub = (tr ? 'Sahne ' : 'Scene ') + mm[1] + '/' + mm[2]; pct = Math.round((+mm[1] - 1) / +mm[2] * 100); }
+        else if ((mm = /(\d+)\/(\d+) kare/.exec(s))) { sub = L.frames; pct = Math.round(+mm[1] / +mm[2] * 100); }
+        return { title, sub, pct };
+    }
+    function mediaCard(seg, m, i) {
+        const st = (m.runs && m.runs[i]) || { status: seg.complete ? 'queued' : 'writing' };
+        const kind = mediaKind(seg, m);
+        const el = document.createElement('div');
+        el.className = 'media-step st-' + st.status;
+        el.dataset.run = i;
+        el.dataset.kind = kind;
+        const segs = splitBlocks(m.content, true).filter(x => x.kind === 'run');
+        const later = segs.slice(i + 1).some((x, k) => isMediaRun(x, m) && (() => { const r = m.runs && m.runs[i + 1 + k]; return !r || r.status !== 'error' || m._live; })());
+        const mem = runFiles.get(m.ts + ':' + i);
+        const busy = ['writing', 'queued', 'running'].includes(st.status) || (st.status === 'error' && m._live);
+        if (later || (st.status === 'ok' && !(st.files || []).length && !(mem && mem.length))) { el.hidden = true; return el; }
+        if (busy) {
+            const tx = mediaText(kind, st.live, st, m);
+            el.innerHTML = `<div class="media-ph ${kind}"><div class="media-ph-in"><span class="media-ico">${kind === 'video' ? '🎬' : '🎨'}</span><div class="media-title">${esc(tx.title)}<span class="media-dots"><i></i><i></i><i></i></span></div><div class="media-sub">${esc(tx.sub)}</div></div><div class="media-bar"><i style="${tx.pct == null ? '' : 'width:' + tx.pct + '%'}" class="${tx.pct == null ? 'indet' : ''}"></i></div></div>`;
+            return el;
+        }
+        if (st.status === 'error' || st.status === 'stopped') {
+            const tr = LANG.base === 'tr';
+            el.innerHTML = `<div class="media-fail">⚠️ ${esc(st.status === 'stopped' ? t('pyStopped') : tr ? (kind === 'video' ? 'Video oluşturulamadı' : 'Görsel oluşturulamadı') : 'Could not create the ' + kind)} <button type="button" class="py-btn media-more">${tr ? 'Ayrıntı' : 'Details'}</button></div><pre class="run-out" hidden>${esc(((st.out || '') + '\n' + (st.error || '')).trim().slice(-4000))}</pre>`;
+            el.querySelector('.media-more').onclick = () => { const p = el.querySelector('pre'); p.hidden = !p.hidden; };
+            return el;
+        }
+        const filesBox = document.createElement('div'); filesBox.className = 'media-files'; el.appendChild(filesBox);
+        if (mem && mem.length && window.NexusPy) {
+            const g = document.createElement('div'); g.className = 'py-media'; window.NexusPy.renderFiles(g, mem); filesBox.appendChild(g);
+            const media = mem.find(f => /^video\//.test(f.mime)) || mem.find(f => /^image\//.test(f.mime));
+            if (media) filesBox.appendChild(deriveBar(media.name, /^video\//.test(media.mime) ? 'video' : 'image'));
+        } else if ((st.files || []).length) {
+            const tr = LANG.base === 'tr';
+            filesBox.innerHTML = `<div class="media-ph ${kind} gone"><div class="media-ph-in"><span class="media-ico">${kind === 'video' ? '🎬' : '🖼️'}</span><div class="media-sub">${tr ? 'Sayfa yenilendiği için dosya bellekte yok' : 'Not kept after reload'}</div><button type="button" class="py-btn">↻ ${esc(t('runAgain'))}</button></div></div>`;
+            filesBox.querySelector('button').onclick = async () => {
+                if (!window.NexusPy) return;
+                m.runs[i] = { ...st, status: 'running', live: '' }; m._live = true;
+                const fresh = mediaCard(seg, m, i); el.replaceWith(fresh);
+                try {
+                    const res = await window.NexusPy.runSession(seg.body, sessionId(), { lang: 'python', onStatus: x => { m.runs[i].live = x; updateMediaProgress(document.querySelector(`.media-step[data-run="${i}"]`), x, m); } });
+                    runFiles.set(m.ts + ':' + i, res.files); m.runs[i] = { ...st, status: 'ok', files: res.files.map(f => ({ name: f.name, size: f.data.byteLength, mime: f.mime })) };
+                } catch (e) { m.runs[i] = { ...st, status: 'error', error: e.message }; }
+                delete m._live;
+                const cur = document.querySelector(`.media-step[data-run="${i}"]`); if (cur) cur.replaceWith(mediaCard(seg, m, i));
+            };
+        }
+        return el;
+    }
+    function updateMediaProgress(el, live, m) {
+        if (!el) return;
+        const tx = mediaText(el.dataset.kind, live, { status: 'running' }, m);
+        const sub = el.querySelector('.media-sub'), bar = el.querySelector('.media-bar i');
+        if (sub) sub.textContent = tx.sub;
+        if (bar) { if (tx.pct == null) { bar.classList.add('indet'); bar.style.width = ''; } else { bar.classList.remove('indet'); bar.style.width = tx.pct + '%'; } }
+    }
 
     // ------------------------------------------------------- live apps (side panel)
     function chatApps() {
@@ -1351,7 +1431,7 @@ animate(render, seconds=6, music="epic")
         if (mode) extra += `\n\n[Nexus: ${MODE_NOTE[mode]}]`;
         const M = MODES[mode] || {};
 
-        const assistant = { role: 'assistant', content: '', sources, ts: Date.now(), runs: [] };
+        const assistant = { role: 'assistant', content: '', sources, ts: Date.now(), runs: [], mode: mode || undefined, _live: true };
         let full = '';
         let raf = 0;
         let agentStopped = false;
@@ -1469,6 +1549,7 @@ animate(render, seconds=6, music="epic")
         }
         if (!full.trim()) { if (agentStopped) { div.remove(); return; } full = t('apiError', 'empty response — please send the message again'); }
         assistant.content = full.replace(/\n{3,}$/, '\n');
+        delete assistant._live;
         assistant.runs.forEach(r => { if (r.out && r.out.length > 6000) r.out = '…' + r.out.slice(-6000); });
         // collect the pages the assistant searched/read itself as sources
         const own = (assistant.runs || []).flatMap(r => r.sources || []);
@@ -1621,6 +1702,8 @@ animate(render, seconds=6, music="epic")
         let pending = 0;
         const repaint = () => {
             pending = 0;
+            const me = body.querySelector(`.media-step[data-run="${i}"]`);
+            if (me) { updateMediaProgress(me, r.live, assistant); return; }
             const el = body.querySelector(`.run-step[data-run="${i}"]`); if (!el) return;
             el.querySelector('.run-label').textContent = r.live || t('runRunning');
             if (r.out) {
