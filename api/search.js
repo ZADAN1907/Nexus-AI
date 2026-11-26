@@ -6,7 +6,11 @@
 // The top web pages are fetched and reduced to plain text ("deep read") so the
 // model can answer from real, current content.
 //
-// POST { query, language: 'tr' | 'en' | …, deepRead: true }
+// Live data ("instant answers"), no key needed: exchange rates (open.er-api.com, open access).
+//
+// POST { query, language: 'tr' | 'en' | …, deepRead: true, depth: 'normal' | 'deep' }
+
+import { guard, isPublicHttpUrl } from './_lib/guard.js';
 
 const TIMEOUT_MS = 7000;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -181,38 +185,115 @@ function htmlToText(html) {
   out = decodeHtmlEntities(out).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
   return out;
 }
-async function fetchPageFullText(url, timeoutMs) {
+async function fetchPageFullText(url, timeoutMs, maxChars = 4000) {
   try {
-    const r = await fetchWithTimeout(url, timeoutMs, { headers: { 'User-Agent': UA, Accept: 'text/html' }, redirect: 'follow' });
-    if (!r.ok || !(r.headers.get('content-type') || '').includes('text/html')) return null;
+    // follow redirects manually so every hop is checked (no requests into private networks)
+    let current = url;
+    let r = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (!isPublicHttpUrl(current)) return null;
+      r = await fetchWithTimeout(current, timeoutMs, { headers: { 'User-Agent': UA, Accept: 'text/html' }, redirect: 'manual' });
+      if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
+        current = new URL(r.headers.get('location'), current).toString();
+        continue;
+      }
+      break;
+    }
+    if (!r || !r.ok || !(r.headers.get('content-type') || '').includes('text/html')) return null;
     const html = (await r.text()).slice(0, 1500000);
     const text = htmlToText(html);
     if (!text || text.length < 200) return null;
-    return text.slice(0, 4000);
+    return text.slice(0, maxChars);
   } catch (e) { return null; }
 }
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') { res.status(405).json({ error: 'Only POST is supported.' }); return; }
-  const { query, language, deepRead } = req.body || {};
-  if (!query || typeof query !== 'string') { res.status(400).json({ error: 'query is required.' }); return; }
-  const q = query.trim().slice(0, 300);
-  const lang = typeof language === 'string' && /^[a-z]{2,3}$/.test(language) ? language : 'en';
+function pageTitleFrom(text, url) {
+  const first = String(text || '').split('\n').map(x => x.trim()).find(x => x.length > 3 && x.length < 140);
+  try { return first || new URL(url).hostname; } catch (e) { return first || url; }
+}
 
-  const [ddg, bing, news, searx, wiki, wikiEn, gh] = await Promise.all([
+// ---------- live data (instant answers) ----------
+const CURRENCY_WORDS = [
+  [/(\b(usd|dolar|dollar)\b|долл|دولار|美元|ドル|달러)/i, 'USD'],
+  [/(\b(eur|euro|avro)\b|евро|يورو|欧元|ユーロ|유로)/i, 'EUR'],
+  [/(\b(gbp|sterlin|sterling|pound)\b|фунт|英镑|ポンド|파운드)/i, 'GBP'],
+  [/(\btl\b|türk lirası|turkish lira|\blira\b|лир)/i, 'TRY'],
+  [/(\b(jpy|yen)\b|日元|円)/i, 'JPY'],
+  [/\b(chf|frank|franc)\b/i, 'CHF'],
+  [/(\b(rub|ruble|rubl)\b|рубл)/i, 'RUB'],
+  [/(\b(cny|yuan|renminbi)\b|人民币)/i, 'CNY'],
+  [/\b(azn|manat)\b/i, 'AZN'],
+  [/\b(riyal)\b/i, 'SAR'],
+  [/\b(aed|dirham)\b/i, 'AED'],
+  [/\b(cad)\b/i, 'CAD'], [/\b(aud)\b/i, 'AUD'], [/\b(inr|rupee|rupi)\b/i, 'INR'], [/\b(krw)\b/i, 'KRW']
+];
+const LOCAL_CURRENCY = { tr: 'TRY', de: 'EUR', fr: 'EUR', es: 'EUR', it: 'EUR', pt: 'EUR', ru: 'RUB', ja: 'JPY', zh: 'CNY', ko: 'KRW', ar: 'SAR', az: 'AZN', en: 'USD' };
+const RATE_INTENT = /(kur|kaç|kac|fiyat|price|rate|exchange|döviz|doviz|convert|çevir|cevir|курс|سعر|汇率|為替|환율|wechselkurs|cours|cambio|câmbio|tasso|\d)/i;
+
+async function liveCurrency(q, lang) {
+  const found = [];
+  for (const [re, code] of CURRENCY_WORDS) if (re.test(q) && !found.includes(code)) found.push(code);
+  if (!found.length || !RATE_INTENT.test(q)) return null;
+  const local = LOCAL_CURRENCY[lang] || 'USD';
+  const r = await fetchWithTimeout('https://open.er-api.com/v6/latest/USD', 5000).catch(() => null);
+  if (!r || !r.ok) return null;
+  const data = await r.json().catch(() => null);
+  const rates = data?.rates;
+  if (!rates) return null;
+  const pairs = [];
+  const targets = found.length === 1 ? [found[0] === local ? (local === 'USD' ? 'EUR' : 'USD') : local] : found.slice(1);
+  const bases = found.length === 1 ? (found[0] === local ? ['USD', 'EUR', 'GBP'].filter(c => c !== local) : found) : [found[0]];
+  for (const b of bases) for (const t of (found.length === 1 && found[0] === local ? [local] : targets)) {
+    if (b === t || !rates[b] || !rates[t]) continue;
+    const v = rates[t] / rates[b];
+    pairs.push(`1 ${b} = ${v >= 100 ? v.toFixed(2) : v.toFixed(4)} ${t}`);
+  }
+  if (!pairs.length) return null;
+  const updated = data.time_last_update_utc ? new Date(data.time_last_update_utc).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+  const text = `LIVE EXCHANGE RATES (updated ${updated}, source: open.er-api.com, mid-market rates; banks/exchange offices apply a spread):\n` + pairs.join('\n');
+  return { title: `Live exchange rates — ${pairs[0]}`, url: 'https://www.exchangerate-api.com/', snippet: pairs.join(' · '), fullText: text, source: 'Live data' };
+}
+
+const NEWSY = /(haber|son dakika|bugün|dün|güncel|son durum|news|latest|today|yesterday|breaking|current|aktuell|heute|nachrichten|actualit|hoy|noticias|oggi|notizie|новост|сегодня|أخبار|新闻|ニュース|뉴스|202[4-9])/i;
+
+export default async function handler(req, res) {
+  if (!(await guard(req, res, { name: 'search', limits: [[12, 60], [150, 3600], [600, 86400]], maxBytes: 20000 }))) return;
+  const { query, language, deepRead, depth, url } = req.body || {};
+  // read one page (the assistant's "open this link" tool)
+  if (typeof url === 'string' && url) {
+    const u = url.trim().slice(0, 2000);
+    if (!isPublicHttpUrl(u)) { res.status(400).json({ error: 'Only public http(s) URLs can be read.' }); return; }
+    const text = await fetchPageFullText(u, 12000, 14000);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ results: text ? [{ title: pageTitleFrom(text, u), url: u, fullText: text, source: 'Page' }] : [] });
+    return;
+  }
+  if (!query || typeof query !== 'string') { res.status(400).json({ error: 'query is required.' }); return; }
+  const q = query.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
+  const lang = typeof language === 'string' && /^[a-z]{2,3}$/.test(language) ? language : 'en';
+  const deep = depth === 'deep';
+
+  const [ddg, bing, news, searx, wiki, wikiEn, gh, fx] = await Promise.all([
     searchDuckDuckGo(q, lang),
     searchBing(q, lang),
     searchNews(q, lang),
     searchSearXNG(q, lang),
     searchWikipedia(q, lang),
     lang !== 'en' ? searchWikipedia(q, 'en') : Promise.resolve([]),
-    looksTechnical(q) ? searchGitHub(q) : Promise.resolve([])
+    looksTechnical(q) ? searchGitHub(q) : Promise.resolve([]),
+    liveCurrency(q, lang).catch(() => null)
   ]);
 
   // interleave the web engines so one failing engine does not dominate
   const web = [];
   for (let i = 0; i < 8; i++) [ddg[i], bing[i], searx[i]].forEach(x => x && web.push(x));
-  let results = dedupeResults([...web.slice(0, 6), ...news.slice(0, 3), ...wiki.slice(0, 2), ...gh, ...web.slice(6), ...wikiEn.slice(0, 1)]).slice(0, 10);
+  const newsFirst = NEWSY.test(q);
+  const live = [fx].filter(Boolean);
+  const ordered = newsFirst
+    ? [...news.slice(0, 4), ...web.slice(0, 6), ...wiki.slice(0, 1), ...gh, ...web.slice(6), ...wikiEn.slice(0, 1)]
+    : [...web.slice(0, 6), ...news.slice(0, 3), ...wiki.slice(0, 2), ...gh, ...web.slice(6), ...wikiEn.slice(0, 1)];
+  const max = deep ? 14 : 10;
+  let results = [...live, ...dedupeResults(ordered).slice(0, max - live.length)];
 
   if (!results.length) {
     res.status(200).json({ results: [] });
@@ -220,8 +301,9 @@ export default async function handler(req, res) {
   }
 
   if (deepRead !== false) {
-    const candidates = results.filter(r => ['DuckDuckGo', 'Bing', 'SearXNG', 'Wikipedia'].includes(r.source)).slice(0, 4);
-    await Promise.all(candidates.map(async r => { const text = await fetchPageFullText(r.url, 8000); if (text) r.fullText = text; }));
+    const readable = results.filter(r => ['DuckDuckGo', 'Bing', 'SearXNG', 'Wikipedia', 'News'].includes(r.source) && r.source !== 'News');
+    const candidates = readable.slice(0, deep ? 7 : 4);
+    await Promise.all(candidates.map(async r => { const text = await fetchPageFullText(r.url, deep ? 9000 : 7000, deep ? 6000 : 4000); if (text) r.fullText = text; }));
   }
   res.setHeader('Cache-Control', 'no-store');
   res.status(200).json({ results });

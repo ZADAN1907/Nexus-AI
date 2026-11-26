@@ -6,6 +6,13 @@
 //                 reasoning: 'low'|'medium'|'high', json: boolean }
 // Streaming responses are passed through as Server-Sent Events.
 // Non-streaming responses return { content }.
+// Protected by rate limiting + origin check (see _lib/guard.js).
+
+import { guard } from './_lib/guard.js';
+
+const LIMITS = [[20, 60], [300, 3600], [1500, 86400]];
+const MAX_MESSAGES = 80;
+const MAX_TOTAL_CHARS = 240000;
 
 const DEFAULT_MODEL = 'openai/gpt-oss-120b';
 const FALLBACK_CHAIN = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
@@ -17,7 +24,7 @@ function buildBody(model, input, withExtras) {
     model,
     messages: input.messages,
     temperature: typeof input.temperature === 'number' ? Math.max(0, Math.min(2, input.temperature)) : 0.7,
-    max_completion_tokens: Math.max(256, Math.min(32000, parseInt(input.max_tokens, 10) || 8192)),
+    max_completion_tokens: Math.max(16, Math.min(24000, parseInt(input.max_tokens, 10) || 8192)),
     stream: input.stream !== false
   };
   if (withExtras) {
@@ -52,10 +59,7 @@ function friendlyError(status, detail) {
 }
 
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: { message: 'Only POST is supported.' } });
-    return;
-  }
+  if (!(await guard(req, res, { name: 'chat', limits: LIMITS, maxBytes: 1200000 }))) return;
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     res.status(500).json({ error: { message: 'GROQ_API_KEY is not set. Add it in Vercel → Project Settings → Environment Variables.' } });
@@ -69,7 +73,20 @@ export default async function handler(req, res) {
   }
   input.messages = input.messages
     .filter(m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string')
+    .slice(-MAX_MESSAGES)
     .map(m => ({ role: m.role, content: m.content.slice(0, 120000) }));
+  // keep the newest messages inside the total budget (system prompt always kept)
+  let total = input.messages.reduce((a, m) => a + m.content.length, 0);
+  while (total > MAX_TOTAL_CHARS && input.messages.length > 2) {
+    const i = input.messages.findIndex(m => m.role !== 'system');
+    if (i === -1 || i === input.messages.length - 1) break;
+    total -= input.messages[i].content.length;
+    input.messages.splice(i, 1);
+  }
+  if (!input.messages.some(m => m.role === 'user')) {
+    res.status(400).json({ error: { message: 'A user message is required.' } });
+    return;
+  }
 
   const requested = typeof input.model === 'string' && MODEL_RE.test(input.model) && !BLOCKED_RE.test(input.model) ? input.model : DEFAULT_MODEL;
   const chain = [requested, ...FALLBACK_CHAIN.filter(m => m !== requested)];

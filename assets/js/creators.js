@@ -149,6 +149,7 @@
     }
 
     // ------------------------------------------------------------- images
+    const IMAGES_ENABLED = false;
     const POLL = 'https://image.pollinations.ai/prompt/';
     function imageParams(w, h, seed, model) {
         return `width=${w}&height=${h}&seed=${seed}&model=${encodeURIComponent(model || 'flux')}&nologo=true&private=true&safe=true&referrer=nexus-ai`;
@@ -240,6 +241,7 @@
     }
     // Public: get an image blob (queued so lanes are shared fairly).
     function generateImage(prompt, w, h, seed, onWait) {
+        if (!IMAGES_ENABLED) return Promise.reject(new Error('image generation is disabled'));
         const job = imageQueue.then(() => generate(prompt, w, h, seed, onWait));
         imageQueue = job.catch(() => {});
         return job;
@@ -260,6 +262,7 @@
     // Collect image prompts from a spec, fetch them sequentially (the free tier is rate-limited).
     async function resolveImages(jobs, onProgress, max = 4) {
         const result = new Map();
+        if (!IMAGES_ENABLED) return result;   // no third-party image service: documents are built without pictures
         const list = jobs.slice(0, max);
         for (let i = 0; i < list.length; i++) {
             const j = list[i];
@@ -940,11 +943,117 @@
     // ================================================================ API
     async function build(spec, type, onProgress) {
         const s = Object.assign({}, spec, { type: type || spec.type });
-        if (s.type === 'pptx') return buildPptx(s, onProgress);
-        if (s.type === 'docx') return buildDocx(normalizeSpec(slidesToSections(s)), onProgress);
-        if (s.type === 'pdf') return buildPdf(normalizeSpec(slidesToSections(s)), onProgress);
+        if (s.type === 'pptx') return buildPptx(spec.slides && spec.slides.length ? s : sectionsToSlides(sheetsToSections(s)), onProgress);
+        if (s.type === 'docx') return buildDocx(normalizeSpec(slidesToSections(sheetsToSections(s))), onProgress);
+        if (s.type === 'pdf') return buildPdf(normalizeSpec(slidesToSections(sheetsToSections(s))), onProgress);
         if (s.type === 'xlsx') return buildXlsx(s, onProgress);
+        if (s.type === 'csv') return buildCsv(s);
         throw new Error('Unknown type ' + s.type);
+    }
+    // Which other formats a document can be exported to.
+    function exportTargets(spec) {
+        if (spec.type === 'xlsx') return ['pdf', 'docx', 'csv'];
+        if (spec.type === 'pptx') return ['pdf', 'docx'];
+        if (spec.type === 'docx') return ['pdf', 'pptx'];
+        if (spec.type === 'pdf') return ['docx', 'pptx'];
+        return [];
+    }
+    // --- spreadsheet helpers: evaluate simple row formulas (=C{r}*D{r}) for exports
+    function colIndex(letters) { let n = 0; for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; }
+    function evalRowFormula(formula, row) {
+        try {
+            let expr = String(formula).trim().replace(/^=/, '');
+            expr = expr.replace(/\b(SUM|AVERAGE|MIN|MAX)\(([A-Z]+)\{r(?:ow)?\}:([A-Z]+)\{r(?:ow)?\}\)/gi, (m, fn, a, b) => {
+                const vals = []; for (let i = colIndex(a); i <= colIndex(b); i++) vals.push(toNumber(row[i]) || 0);
+                const F = fn.toUpperCase();
+                const v = F === 'SUM' ? vals.reduce((x, y) => x + y, 0) : F === 'AVERAGE' ? vals.reduce((x, y) => x + y, 0) / (vals.length || 1) : F === 'MIN' ? Math.min(...vals) : Math.max(...vals);
+                return '(' + v + ')';
+            });
+            expr = expr.replace(/\$?([A-Z]{1,2})\$?\{r(?:ow)?\}/gi, (m, l) => '(' + (toNumber(row[colIndex(l)]) || 0) + ')');
+            expr = expr.replace(/;/g, ',').replace(/<>/g, '!=').replace(/([^<>!=])=(?!=)/g, '$1==');
+            // only numbers, operators and a few whitelisted functions may remain
+            if (!/^[\d.\s+\-*/(),<>=!]+$/.test(expr.replace(/\b(IF|ROUND|ABS|MIN|MAX)\(/gi, '('))) return null;
+            expr = expr.replace(/\b(IF|ROUND|ABS|MIN|MAX)\(/gi, (m, f) => f.toUpperCase() + '(');
+            const v = Function('IF', 'ROUND', 'ABS', 'MIN', 'MAX', '"use strict";return (' + expr + ')')(
+                (c, a, b) => (c ? a : b), (x, d) => { const k = Math.pow(10, d || 0); return Math.round(x * k) / k; }, Math.abs, Math.min, Math.max);
+            if (typeof v === 'boolean') return v ? 1 : 0;
+            return isFinite(v) ? v : null;
+        } catch (e) { return null; }
+    }
+    function sheetValues(sh) {
+        return sh.rows.map(r => {
+            const row = sh.cols.map((c, ci) => r[ci]);
+            sh.cols.forEach((c, ci) => {
+                const v = row[ci];
+                const f = typeof v === 'string' && v.trim().startsWith('=') ? v : (c.formula && (v == null || v === '') ? c.formula : null);
+                if (f) row[ci] = evalRowFormula(f, row);
+            });
+            return row;
+        });
+    }
+    function formatCell(v, c, currency) {
+        if (v == null || v === '') return '';
+        const n = toNumber(v);
+        const loc = (window.NexusI18n && window.NexusI18n.LANG.tag) || 'en';
+        if (c.type === 'percent' && n != null) return (Math.abs(n) > 1 && typeof v === 'number' ? n : n * 100).toLocaleString(loc, { maximumFractionDigits: 1 }) + '%';
+        if (c.type === 'currency' && n != null) { const sym = CURRENCY[String(c.currency || currency || '').toUpperCase()] || ''; return n.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (sym ? ' ' + sym.trim() : ''); }
+        if (c.type === 'number' && n != null) return n.toLocaleString(loc, { maximumFractionDigits: 2 });
+        if (c.type === 'date') { const d = new Date(v); return isNaN(d) ? str(v) : d.toLocaleDateString(loc); }
+        return stripMd(v);
+    }
+    // spreadsheet → document sections (one table per sheet, with totals)
+    function sheetsToSections(spec) {
+        if (!spec.sheets || (spec.sections && spec.sections.length) || (spec.slides && spec.slides.length)) return spec;
+        const sheets = prepareSheets(spec);
+        const sections = sheets.map(sh => {
+            const values = sheetValues(sh);
+            const rows = values.map(r => sh.cols.map((c, ci) => formatCell(r[ci], c, sh.currency)));
+            if (sh.totals) {
+                const tr = sh.cols.map((c, ci) => {
+                    if (!['number', 'currency'].includes(c.type)) return '';
+                    const sum = values.reduce((a, r) => a + (toNumber(r[ci]) || 0), 0);
+                    return formatCell(sum, c, sh.currency);
+                });
+                tr[0] = tr[0] || sh.totalsLabel || 'Σ';
+                rows.push(tr.map((x, i) => (i === 0 || x ? '**' + x + '**' : '')));
+            }
+            return { heading: sh.title || sh.name, level: 1, paragraphs: sh.subtitle ? [sh.subtitle] : [], table: { headers: sh.cols.map(c => c.header), rows } };
+        });
+        return Object.assign({}, spec, { sections, sheets: undefined });
+    }
+    // document sections → slides (for "export as PowerPoint")
+    function sentences(text, max) {
+        return stripMd(text).split(/(?<=[.!?。！？])\s+/).map(x => x.trim()).filter(x => x.length > 2).slice(0, max).map(x => (x.length > 170 ? x.slice(0, 167).replace(/\s+\S*$/, '') + '…' : x));
+    }
+    function sectionsToSlides(spec) {
+        const sp = normalizeSpec(Object.assign({}, spec, { type: 'docx' }));
+        const slides = [{ layout: 'title', title: sp.title, subtitle: sp.subtitle || (sp.summary ? sentences(sp.summary, 1)[0] : '') }];
+        arr(sp.sections).forEach(sec => {
+            const title = stripMd(sec.heading || sec.title || '') || sp.title;
+            const notes = arr(sec.paragraphs).map(stripMd).join('\n\n').slice(0, 2500);
+            const bullets = [...arr(sec.bullets), ...arr(sec.numbered)].map(stripMd).filter(Boolean);
+            const pts = bullets.length ? bullets.slice(0, 6) : arr(sec.paragraphs).flatMap(p => sentences(p, 2)).slice(0, 5);
+            if (pts.length) slides.push({ layout: 'bullets', title, bullets: pts, notes, image: sec.image });
+            if (sec.table && arr(sec.table.headers).length) {
+                const t = sec.table;
+                slides.push({ layout: 'table', title: pts.length ? (t.caption || title) : title, table: { headers: arr(t.headers).map(stripMd), rows: arr(t.rows).slice(0, 10).map(r => arr(r).map(stripMd)) } });
+            }
+            if (sec.quote) slides.push({ layout: 'quote', quote: stripMd(sec.quote), author: stripMd(sec.quoteAuthor || '') });
+            if (!pts.length && !sec.table && !sec.quote && title) slides.push({ layout: 'section', title, subtitle: notes.slice(0, 140) });
+        });
+        slides.push({ layout: 'closing', title: sp.title, subtitle: '' });
+        return Object.assign({}, spec, { type: 'pptx', slides: slides.slice(0, 40), sections: undefined });
+    }
+    // spreadsheet → CSV (UTF-8 with BOM so Excel opens accents correctly)
+    function buildCsv(spec) {
+        const sheets = prepareSheets(normalizeSpec(Object.assign({}, spec, { type: 'xlsx' })));
+        const sep = /^(tr|de|fr|es|it|pt|ru|nl|pl)/.test((window.NexusI18n && window.NexusI18n.LANG.base) || 'en') ? ';' : ',';
+        const q = v => { const x = v == null ? '' : String(v); return /[",;\n\r]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+        const parts = sheets.map(sh => {
+            const lines = [sh.cols.map(c => q(c.header)).join(sep), ...sheetValues(sh).map(r => r.map(v => q(typeof v === 'number' ? (sep === ';' ? String(Math.round(v * 1e6) / 1e6).replace('.', ',') : Math.round(v * 1e6) / 1e6) : stripMd(v))).join(sep))];
+            return (sheets.length > 1 ? q(sh.name) + '\n' : '') + lines.join('\n');
+        });
+        return { blob: new Blob(['\ufeff' + parts.join('\n\n')], { type: 'text/csv;charset=utf-8' }), filename: slugFile(spec.title, 'csv') };
     }
     // allow exporting a deck as Word/PDF
     function slidesToSections(spec) {
@@ -967,5 +1076,5 @@
         setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
 
-    window.NexusCreate = { generateImage, parseLenient, normalizeSpec, build, download, previewHtml, describe, markdownToSpec, imageUrl, proxyImageUrl, randSeed, fetchBlob, THEMES, loadLib, _internal: { mdRuns, toNumber, prepareSheets, docHtml } };
+    window.NexusCreate = { exportTargets, generateImage, parseLenient, normalizeSpec, build, download, previewHtml, describe, markdownToSpec, imageUrl, proxyImageUrl, randSeed, fetchBlob, THEMES, loadLib, _internal: { mdRuns, toNumber, prepareSheets, docHtml } };
 })();

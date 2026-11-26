@@ -1,9 +1,12 @@
 // /api/models.js
 // Returns the chat models currently available on the Groq account, so the
 // model picker never offers a model that Groq has retired.
+import { guard } from './_lib/guard.js';
+
 const HIDE = /whisper|tts|guard|safeguard|playai|orpheus|prompt-guard|compound|allam/i;
 
 export default async function handler(req, res) {
+  if (!(await guard(req, res, { name: 'models', methods: ['GET'], limits: [[20, 60], [200, 3600]] }))) return;
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) { res.status(500).json({ error: { message: 'GROQ_API_KEY is not set.' }, models: [] }); return; }
   try {

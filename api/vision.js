@@ -5,11 +5,10 @@
 // The request is translated to Groq's OpenAI-compatible multimodal format.
 // Set GROQ_VISION_MODEL in Vercel to override the model list below.
 
+import { guard } from './_lib/guard.js';
+
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: { message: 'Sadece POST desteklenir.' } });
-    return;
-  }
+  if (!(await guard(req, res, { name: 'vision', limits: [[8, 60], [80, 3600], [300, 86400]], maxBytes: 9000000 }))) return;
 
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
@@ -34,10 +33,14 @@ export default async function handler(req, res) {
     return;
   }
 
-  const mimeType = imagePart.inline_data.mime_type || 'image/jpeg';
-  const base64 = imagePart.inline_data.data;
+  const mimeType = /^image\/(png|jpe?g|webp|gif)$/i.test(imagePart.inline_data.mime_type || '') ? imagePart.inline_data.mime_type : 'image/jpeg';
+  const base64 = String(imagePart.inline_data.data);
+  if (base64.length > 8000000 || !/^[A-Za-z0-9+/=\s]+$/.test(base64.slice(0, 2000))) {
+    res.status(413).json({ error: { message: 'Image is too large or invalid.' } });
+    return;
+  }
   const language = typeof body.language === 'string' ? body.language.slice(0, 40) : 'English';
-  const promptText = textPart?.text || `Analyse this image in detail. Write the answer in ${language}.`;
+  const promptText = (textPart?.text ? String(textPart.text).slice(0, 4000) : null) || `Analyse this image in detail. Write the answer in ${language}.`;
 
   // Vision-capable Groq models, tried in order (Groq retires models often).
   const VISION_MODELS = [...new Set([
