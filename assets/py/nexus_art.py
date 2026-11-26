@@ -413,6 +413,29 @@ def paste(img, other, xy, scale=1.0, rotate=0.0, alpha=1.0, anchor="mm"):
     lay.paste(o, (int(x), int(y)), o)
     return _merge(img, lay, alpha)
 
+def kenburns(img, t, size=None, zoom=(1.0, 1.15), pan=(0.0, 0.0), kind="in_out"):
+    """Cinematic slow zoom/pan over a photo (Ken Burns). t: 0→1 progress within the scene.
+    zoom=(start, end) e.g. (1.15, 1.0) zooms out; pan=(x, y) in -1..1 moves across the picture. Returns a new RGBA frame."""
+    from PIL import Image
+    W, H = size or img.size
+    k = ease(t, kind)
+    z = max(1.0, zoom[0] + (zoom[1] - zoom[0]) * k)
+    iw, ih = img.size
+    base = min(iw / W, ih / H)
+    cw, ch = W * base / z, H * base / z
+    cx = iw / 2 + pan[0] * (iw - cw) / 2 * (2 * k - 1)
+    cy = ih / 2 + pan[1] * (ih - ch) / 2 * (2 * k - 1)
+    box = (cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2)
+    return img.convert("RGBA").resize((int(W), int(H)), Image.BILINEAR, box=box)
+
+def crossfade(a, b, k):
+    """Blend two same-size frames: k=0 → a, k=1 → b."""
+    from PIL import Image
+    k = clamp(k)
+    if k <= 0: return a
+    if k >= 1: return b
+    return Image.blend(a.convert("RGBA"), b.convert("RGBA"), k)
+
 def save(img, name="gorsel.png"):
     img.convert("RGB").save(name, quality=95) if name.lower().endswith((".jpg", ".jpeg")) else img.save(name)
     return name
@@ -502,7 +525,7 @@ def _friendly(fn):
     return wrapper
 
 
-for _n in ("canvas", "gradient", "rect", "circle", "polygon", "line", "glow", "vignette", "grain", "blur",
+for _n in ("kenburns", "crossfade", "canvas", "gradient", "rect", "circle", "polygon", "line", "glow", "vignette", "grain", "blur",
            "particles", "stars", "paste", "music", "tone", "fade", "fade_out", "ease", "save"):
     globals()[_n] = _friendly(globals()[_n])
 del _n

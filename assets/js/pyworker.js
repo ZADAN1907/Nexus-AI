@@ -226,6 +226,113 @@ def font(size=32, bold=False):
 def progress(text):
     nexus_js.progress(str(text))
 
+def slideshow(images, titles=None, seconds_per=3.5, fps=30, size=(1280, 720), music="calm", name="video.mp4",
+              transition=0.9, text_color="#ffffff", glow=None, darken=0.35):
+    """Cinematic video from photos (e.g. AI images): slow zoom/pan on every picture, smooth crossfades,
+    fading titles and background music. titles: one per image — "Title" or ("Title", "Subtitle") or None.
+    Works with or without await."""
+    from nexus_art import kenburns, crossfade, stack, vignette, fade, fade_out, clamp
+    W, H = size
+    imgs = [im if im.size == (W, H) else _cover(im.convert("RGB"), W, H).convert("RGBA") for im in images]
+    n = len(imgs)
+    if not n:
+        raise ValueError("slideshow() needs at least one image")
+    titles = list(titles or []) + [None] * n
+    moves = [((1.0, 1.16), (0.35, 0.0)), ((1.16, 1.0), (-0.35, 0.1)), ((1.0, 1.14), (0.0, -0.3)), ((1.14, 1.02), (0.3, 0.25))]
+    total = n * seconds_per
+    shade = None
+    if darken:
+        from PIL import Image
+        shade = Image.new("RGBA", (W, H), (0, 0, 0, int(255 * darken)))
+    def frame(i, s):
+        local = s - i * seconds_per
+        z, p = moves[i % len(moves)]
+        f = kenburns(imgs[i], clamp((local + transition) / (seconds_per + 2 * transition)), (W, H), z, p)
+        tt = titles[i]
+        if tt:
+            a = min(fade(local, 0.25, 0.7), fade_out(local, seconds_per - 0.1, 0.6))
+            if a > 0.01:
+                if shade is not None:
+                    from PIL import Image
+                    f = Image.blend(f, Image.alpha_composite(f, shade), a)
+                items = [(tt, {"size": int(H * 0.11)})] if isinstance(tt, str) else [(tt[0], {"size": int(H * 0.11)})] + [(x, {"size": int(H * 0.05), "bold": False}) for x in tt[1:] if x]
+                stack(f, items, (W / 2, H / 2), gap=int(H * 0.03), max_width=int(W * 0.8), color=text_color, glow=glow, alpha=a)
+        return f
+    def render(t, s):
+        i = min(n - 1, int(s // seconds_per))
+        local = s - i * seconds_per
+        f = frame(i, s)
+        if i + 1 < n and local > seconds_per - transition:
+            f = crossfade(f, frame(i + 1, s), (local - (seconds_per - transition)) / transition)
+        f = vignette(f, 0.3)
+        if s < 0.5:
+            f = crossfade(Image_black(W, H), f, s / 0.5)
+        if s > total - 0.6:
+            f = crossfade(f, Image_black(W, H), (s - (total - 0.6)) / 0.6)
+        return f
+    return animate(render, seconds=total, fps=fps, name=name, music=music)
+
+def Image_black(w, h, _c={}):
+    from PIL import Image
+    if (w, h) not in _c:
+        _c[(w, h)] = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    return _c[(w, h)]
+
+def _gen_size(w, h):
+    """A size SD-Turbo handles well (multiples of 64, ~0.33 MP) with the same aspect ratio."""
+    r = w / max(1, h)
+    if abs(r - 1) < 0.15:
+        return 576, 576
+    if r > 1:
+        gw = 768; gh = max(320, min(768, int(round(768 / r / 64)) * 64))
+    else:
+        gh = 768; gw = max(320, min(768, int(round(768 * r / 64)) * 64))
+    return gw, gh
+
+def _cover(im, w, h):
+    from PIL import Image
+    s = max(w / im.width, h / im.height)
+    nw, nh = max(w, int(round(im.width * s))), max(h, int(round(im.height * s)))
+    im = im.resize((nw, nh), Image.LANCZOS)
+    l, t = (nw - w) // 2, (nh - h) // 2
+    return im.crop((l, t, l + w, t + h))
+
+_AI_STYLE_WORDS = ("photo", "realistic", "illustration", "painting", "anime", "3d", "render", "sketch", "watercolor", "cartoon", "pixel", "drawing", "art", "cinematic")
+
+async def ai_image(prompt, width=1024, height=1024, seed=None, name=None, enhance=True):
+    """Free, unlimited AI image generated on the user's own GPU (SD-Turbo). Write the prompt in English.
+    Returns a PIL RGBA image of exactly width x height (use it as a background, add text with the design kit)."""
+    import io, re
+    from PIL import Image, ImageFilter
+    p = str(prompt).strip()
+    if enhance and not any(w_ in p.lower() for w_ in _AI_STYLE_WORDS):
+        p += ", photorealistic, highly detailed, sharp focus, professional photography, natural lighting"
+    gw, gh = _gen_size(width, height)
+    print(f"[ai_image] {gw}x{gh} → {width}x{height}: {p[:70]}")
+    try:
+        data = await nexus_js.ai_image(p, gw, gh, -1 if seed is None else int(seed))
+    except Exception as e:
+        msg = str(e)
+        if "UNSUPPORTED" in msg or "WebGPU" in msg:
+            raise RuntimeError("AI images need WebGPU, which this browser/device does not have. Draw the picture with the design kit instead.") from None
+        raise RuntimeError("AI image failed: " + msg.split("\n")[0][:200]) from None
+    im = Image.open(io.BytesIO(data.to_bytes())).convert("RGB")
+    im = _cover(im, int(width), int(height))
+    if max(width / gw, height / gh) > 1.2:
+        im = im.filter(ImageFilter.UnsharpMask(radius=1.8, percent=55, threshold=2))
+    im = im.convert("RGBA")
+    if name:
+        im.save(name)
+    return im
+
+async def ai_images(prompts, width=1280, height=720, seed=None):
+    """Several AI images (e.g. one per video scene), generated one after another."""
+    out = []
+    for i, p in enumerate(prompts):
+        nexus_js.progress(f"🎨 AI görsel {i + 1}/{len(prompts)}")
+        out.append(await ai_image(p, width, height, None if seed is None else seed + i))
+    return out
+
 try:
     from nexus_art import *   # design helpers: canvas, text, gradient, glow, particles, ease, fade, music ...
 except Exception as _e:
@@ -276,6 +383,43 @@ def _nx_complete(src):
         return codeop.compile_command(src, "<stdin>", "single") is not None
     except (SyntaxError, ValueError, OverflowError):
         return True
+_NX_ASYNC_FUNCS = {"ai_image", "ai_images"}
+def _nx_autoawait(src):
+    """Insert 'await' before top-level ai_image(...) calls the model forgot to await; refuse calls inside sync functions."""
+    import ast
+    if not any(f in src for f in _NX_ASYNC_FUNCS):
+        return src
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return src
+    awaited, spots, bad = set(), [], []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Await) and isinstance(node.value, ast.Call):
+            awaited.add(id(node.value))
+    def name_of(call):
+        f = call.func
+        return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+    def visit(node, in_sync):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.Lambda)):
+                visit(child, True)
+            elif isinstance(child, ast.AsyncFunctionDef):
+                visit(child, False)
+            else:
+                if isinstance(child, ast.Call) and name_of(child) in _NX_ASYNC_FUNCS and id(child) not in awaited:
+                    (bad if in_sync else spots).append(child)
+                visit(child, in_sync)
+    visit(tree, False)
+    if bad:
+        raise SyntaxError(f"ai_image() was called inside a normal function (line {bad[0].lineno}). Generate all AI images first at the top level "
+                          "(img = await ai_image(...)), store them in variables/lists, then use them inside render().")
+    lines = src.split("\n")
+    for c in sorted(spots, key=lambda c: (c.lineno, c.col_offset), reverse=True):
+        ln = lines[c.lineno - 1]
+        b = len(ln.encode("utf-8")[:c.col_offset].decode("utf-8", "ignore"))
+        lines[c.lineno - 1] = ln[:b] + "await " + ln[b:]
+    return "\n".join(lines)
 def _nx_missing(names):
     import importlib.util
     out = []
@@ -340,7 +484,7 @@ function rpc(method, args, transfer) {
   const rid = ++rpcSeq;
   return new Promise((resolve, reject) => {
     rpcWaiting.set(rid, { resolve, reject });
-    post({ type: 'rpc', rid, method, args }, transfer);
+    post({ type: 'rpc', rid, id: currentId, method, args }, transfer);
   });
 }
 
@@ -416,6 +560,8 @@ async function init() {
     video_open_sync: (w, h, fps, name, audio, sr) => videoOpenSync(w, h, fps, name, audio, sr),
     video_push: (id, frame) => videoPush(id, frame),
     can_encode: () => typeof VideoEncoder !== 'undefined',
+    ai_image: (prompt, w, h, seed) => rpc('ai_image', { prompt: String(prompt), width: w, height: h, seed: seed < 0 ? null : seed }).then(b => new Uint8Array(b)),
+    ai_supported: () => rpc('ai_supported', {}),
     video_close: id => videoClose(id)
   });
   py.FS.mkdirTree('/nexuslib');
@@ -426,7 +572,7 @@ async function init() {
     if (r.ok) py.FS.writeFile('/nexuslib/nexus_shell.py', await r.text());
   } catch (e) { /* shell unavailable: python still works */ }
   try {
-    const r = await fetch(new URL('../py/nexus_art.py?v=4.2', self.location.href));
+    const r = await fetch(new URL('../py/nexus_art.py?v=4.4', self.location.href));
     if (r.ok) py.FS.writeFile('/nexuslib/nexus_art.py', await r.text());
   } catch (e) { /* design helpers unavailable */ }
   py.FS.mkdirTree('/out/term');
@@ -519,12 +665,12 @@ async function run(msg) {
       try { if (c.startsWith(dir) && py.FS.isDir(py.FS.stat(c).mode)) startDir = c; } catch (e) { }
     }
     py.runPython(`import os; os.chdir(${JSON.stringify(startDir)})`);
-    if (imports.includes('PIL')) py.runPython('_nx_patch_pil()');
+    if (imports.includes('PIL') || imports.includes('nexus')) py.runPython('_nx_patch_pil()');
     const ns = term ? termNS : session ? sessionNS(sid) : py.toPy({ __name__: '__main__' });
     status('Çalışıyor…');
     const source = isShell
       ? `import nexus_shell as _nx_sh\n_nx_sh.ENV['HOME'] = ${JSON.stringify(dir)}\n_nx_sh.ENV['PWD'] = __import__('os').getcwd()\nawait _nx_sh.main(${JSON.stringify(code)})`
-      : code;
+      : py.globals.get('_nx_autoawait')(code);
     let result = await py.runPythonAsync(source, { globals: isShell ? py.globals : ns, filename: isShell ? '<shell>' : '<nexus>' });
     if (session) { try { sessionCwd.set(sid, py.runPython('import os; os.getcwd()')); } catch (e) { } }
     if (py.runPython("'nexus' in sys.modules")) await py.runPythonAsync('import nexus\nawait nexus._drain()');

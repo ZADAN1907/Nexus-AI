@@ -4,7 +4,7 @@
     const I18N = window.NexusI18n;
     const t = (k, ...a) => I18N.t(k, ...a);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const WORKER_URL = 'assets/js/pyworker.js?v=4.3';
+    const WORKER_URL = 'assets/js/pyworker.js?v=4.4';
 
     // ------------------------------------------------------------ anti-spam (sliding window, survives reloads)
     const RATE_KEY = 'nexus_rate';
@@ -59,7 +59,19 @@
         return null;
     }
 
+    // On-device AI images (SD-Turbo on WebGPU) — free and unlimited, loaded on first use.
+    const AIIMAGE_URL = new URL('assets/js/aiimage.js?v=4.4', location.href).href;
+    let aiMod = null;
+    const aiLoad = () => { if (!aiMod) { aiMod = import(AIIMAGE_URL); aiMod.catch(() => { aiMod = null; }); } return aiMod; };
+
     const RPC = {
+        async ai_supported() { try { return await (await aiLoad()).supported(); } catch (e) { return false; } },
+        async ai_image({ prompt, width, height, seed }, progress) {
+            const M = await aiLoad();
+            if (!(await M.supported())) throw new Error('AI_IMAGE_UNSUPPORTED: no WebGPU');
+            const bytes = await M.generate({ prompt, width, height, seed }, progress);
+            return { result: bytes, transfer: [bytes] };
+        },
         async video_open({ id: wantId, w, h, fps, name, channels, sampleRate }) {
             if (typeof VideoEncoder === 'undefined') return -1;
             const M = await loadMb();
@@ -118,13 +130,18 @@
     };
 
     let rpcChain = Promise.resolve();
-    function handleRpc(msg) { rpcChain = rpcChain.then(() => runRpc(msg)); return rpcChain; }
+    // video frames must stay in order; AI image jobs are queued inside the generator itself
+    function handleRpc(msg) {
+        if (msg.method === 'ai_image' || msg.method === 'ai_supported') return runRpc(msg);
+        rpcChain = rpcChain.then(() => runRpc(msg)); return rpcChain;
+    }
     async function runRpc(msg) {
         const target = worker;
         try {
             const fn = RPC[msg.method];
             if (!fn) throw new Error('unknown rpc ' + msg.method);
-            let res = await fn(msg.args || {});
+            const progress = text => { const j = msg.id != null ? jobs.get(msg.id) : null; if (j && j.onStatus) j.onStatus(text); };
+            let res = await fn(msg.args || {}, progress);
             let transfer = [];
             if (res && res.transfer) { transfer = res.transfer; res = res.result; }
             if (target && target === worker) target.postMessage({ type: 'rpcResult', rid: msg.rid, result: res }, transfer);
