@@ -40,7 +40,8 @@ def color(c, alpha=None):
         c = ImageColor.getrgb(c)
     c = tuple(int(v) for v in c)
     if alpha is not None:
-        return c[:3] + (int(max(0, min(1, alpha)) * 255),)
+        base = c[3] / 255 if len(c) > 3 else 1.0   # keep the colour's own transparency, e.g. (0,0,0,120) or "#00000080"
+        return c[:3] + (int(max(0, min(1, alpha * base)) * 255),)
     return c
 
 def palette(name="sunset"):
@@ -171,6 +172,18 @@ def _wrap(draw, txt, fnt, max_width):
         lines.append(cur)
     return lines
 
+def _fit_lines(probe, txt, size, bold, max_width, W):
+    """Wrap text; short titles shrink to stay on one line (no "UÇAN / ARABA" breaks); nothing runs off the image."""
+    fnt = font(size, bold)
+    lines = _wrap(probe, txt, fnt, max_width)
+    if max_width and len(lines) > 1 and len(str(txt).split()) <= 4 and "\n" not in str(txt):
+        s0 = size
+        while len(lines) > 1 and size > s0 * 0.55:
+            size = max(8, int(size * 0.92)); fnt = font(size, bold); lines = _wrap(probe, txt, fnt, max_width)
+    while size > 10 and max(probe.textlength(l, font=fnt) for l in lines) > W * 0.94:
+        size = int(size * 0.92); fnt = font(size, bold); lines = _wrap(probe, txt, fnt, max_width)
+    return fnt, lines, size
+
 def text(img, txt, xy=None, size=56, color_="#ffffff", bold=False, anchor="mm", align="center",
          shadow=True, glow=None, stroke=0, stroke_color="#000000", max_width=None, alpha=1.0,
          line_spacing=1.18, fit=False, **kw):
@@ -188,7 +201,7 @@ def text(img, txt, xy=None, size=56, color_="#ffffff", bold=False, anchor="mm", 
     probe = ImageDraw.Draw(img)
     if max_width is None and fit:
         max_width = W * 0.86
-    lines = _wrap(probe, txt, fnt, max_width)
+    fnt, lines, size = _fit_lines(probe, txt, size, bold, max_width, W)
     lh = size * line_spacing
     block_h = lh * (len(lines) - 1) + size
     widths = [probe.textlength(l, font=fnt) for l in lines]
@@ -221,7 +234,53 @@ def text(img, txt, xy=None, size=56, color_="#ffffff", bold=False, anchor="mm", 
     for lx, ly, l in pos:
         d.text((lx - rx0, ly - ry0), l, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=color(stroke_color, 1.0))
     _merge(img, lay, alpha, (rx0, ry0))
-    return (int(left), int(top), int(left + bw), int(top + block_h))
+    box = (int(left), int(top), int(left + bw), int(top + block_h))
+    _check_overlap(img, box, txt)
+    return box
+
+_WARNED = set()
+
+def _check_overlap(img, box, txt):
+    """Warn (in the run output) when two texts on the same image overlap — the model then fixes the layout."""
+    if getattr(img, "_nx_quiet", False):
+        return
+    boxes = img.info.setdefault("_nx_boxes", [])
+    x0, y0, x1, y1 = box
+    for (a0, b0, a1, b1), other in boxes:
+        iw, ih = min(x1, a1) - max(x0, a0), min(y1, b1) - max(y0, b0)
+        if iw > 0 and ih > 0:
+            small = max(1, min((x1 - x0) * (y1 - y0), (a1 - a0) * (b1 - b0)))
+            key = (str(txt)[:30], str(other)[:30])
+            if iw * ih / small > 0.12 and key not in _WARNED:
+                _WARNED.add(key)
+                print(f"[layout] WARNING: text '{str(txt)[:30]}' overlaps '{str(other)[:30]}' — move it below the previous box "
+                      f"(text() returns its box; place the next text at box[3] + gap, or use stack()).")
+    boxes.append((box, txt))
+
+def measure(img, txt, size=56, bold=False, max_width=None):
+    """(width, height) a text block will take — for layout before drawing."""
+    from PIL import ImageDraw
+    probe = ImageDraw.Draw(img)
+    fnt, lines, size = _fit_lines(probe, txt, size, bold, max_width, img.size[0])
+    return (max(probe.textlength(l, font=fnt) for l in lines), size * 1.18 * (len(lines) - 1) + size)
+
+def stack(img, items, xy=None, gap=28, **common):
+    """Place several texts under each other without overlapping, centred on xy as a group.
+    items: ["Title", "Subtitle"] or [("Title", {"size": 120, "bold": True}), ("Subtitle", {"size": 44})]. Returns the boxes."""
+    W, H = img.size
+    cx, cy = xy if xy else (W / 2, H / 2)
+    norm = [(it, {}) if isinstance(it, str) else (it[0], dict(it[1])) for it in items]
+    sizes = [dict(common, **o) for _, o in norm]
+    for i, o in enumerate(sizes):
+        o.setdefault("size", 96 if i == 0 else 44); o.setdefault("bold", i == 0)
+    hs = [measure(img, t, o["size"], o["bold"], o.get("max_width"))[1] for (t, _), o in zip(norm, sizes)]
+    y = cy - (sum(hs) + gap * (len(hs) - 1)) / 2
+    boxes = []
+    for (t, _), o, h in zip(norm, sizes, hs):
+        o = dict(o); o.pop("anchor", None)
+        b = text(img, t, (cx, y), anchor="mt", **o)
+        boxes.append(b); y = b[3] + gap
+    return boxes
 
 # ---------------------------------------------------------------- shapes (anti-aliased)
 def _aa(img, draw_fn, alpha=1.0, blur=0, ss=3, box=None):

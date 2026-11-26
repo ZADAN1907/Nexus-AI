@@ -205,7 +205,9 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (!wantArt) parts.push('For pictures/videos `from nexus import *` gives a design kit: canvas, text, rect, glow, particles, ease, fade, animate(render, seconds, music="calm"), save.');
         else parts.push(`DESIGN KIT — \`from nexus import *\` gives ready helpers; use them, they make professional results with little code:
 - img = canvas(w, h, bg) — bg: "#hex", [colours] gradient, or palette name sunset|ocean|neon|forest|royal|candy|fire|mono|tech|pastel; direction="vertical|horizontal|diagonal|radial". palette(name) → colours.
-- text(img, "Title", (x, y), size=72, bold=True, color="#fff", anchor="mm", max_width=900, shadow=True, glow="#7cf", stroke=0, alpha=1) → bbox (wraps; Turkish ok). font(size, bold).
+- text(img, "Title", (x, y), size=72, bold=True, color="#fff", anchor="mm", max_width=900, shadow=True, glow="#7cf", stroke=0, alpha=1) → box (x0,y0,x1,y1); short titles auto-shrink to one line, long text wraps; Turkish ok.
+- stack(img, [("Title", {"size": 120}), ("Subtitle", {"size": 46})], (x, y), gap=28, max_width=900) → title + subtitle (+ more lines) centred as a group, NEVER overlapping. Use it for every title/subtitle pair. Never put two texts at hand-picked y values close together; place the next text at box[3] + gap. "[layout] WARNING" in the output = overlapping text → fix it and run again.
+- Colours: "#hex", (r,g,b) or with transparency (r,g,b,a) / "#rrggbbaa" (e.g. a dark glass card: fill=(0,0,0,110)).
 - rect(img, (x0,y0,x1,y1), fill, radius=24, alpha=1, shadow=True) · circle(img, (x,y), r, fill, alpha, blur) · polygon(img, pts, fill) · line(img, pts, fill, width)
 - glow(img, (x,y), radius, color, strength) · particles(img, s, n=60, color=…) · stars(img, n, twinkle=s) · vignette(img, .4) · grain(img) · blur(img, r) · paste(img, other, (x,y), scale, rotate, alpha)
 - motion: ease(t, "out|in_out|out_back|out_elastic|out_bounce"), lerp(a,b,t), clamp(x), fade(s, start, dur) → 0..1, fade_out(s, end, dur)
@@ -1346,7 +1348,7 @@ animate(render, seconds=6, music="epic")
         const sid = sessionId();
         const ctx = { uploaded: false, rawUploads, sid, mode, request: text, reviews: 0 };
         const notes = [];
-        let docChecks = 0, appFixes = 0, parseRetries = 0, shrinkRetries = 0, waitRetries = 0, skipStream = false, autoRun = false;
+        let docChecks = 0, appFixes = 0, parseRetries = 0, shrinkRetries = 0, waitRetries = 0, skipStream = false, autoRun = false, emptyRetry = false;
         PROMPT_CTX.mode = mode || ''; PROMPT_CTX.request = text || ''; PROMPT_CTX.scale = 1;
         const continueNote = () => { full += '\n\n'; body.insertAdjacentHTML('beforeend', `<span class="reasoning-note">${esc(t('thinking'))}</span>`); scrollToBottom(); };
         try {
@@ -1384,6 +1386,13 @@ animate(render, seconds=6, music="epic")
                         assistant.content = full;
                         continue;
                     }
+                }
+                // the model sent nothing at all (can happen when it spends its whole budget thinking) → ask once more
+                if (!full.trim() && !emptyRetry && !agentStopped) {
+                    emptyRetry = true;
+                    notes.unshift(...roundNotes);
+                    notes.push('[NEXUS] Your last reply was empty. Reply now — if a tool is needed, write its block right away.');
+                    continue;
                 }
                 }
                 if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -1446,7 +1455,7 @@ animate(render, seconds=6, music="epic")
             stopAgent = null;
             lastSend = Math.max(lastSend, Date.now());
         }
-        if (!full.trim()) { div.remove(); return; }
+        if (!full.trim()) { if (agentStopped) { div.remove(); return; } full = t('apiError', 'empty response — please send the message again'); }
         assistant.content = full.replace(/\n{3,}$/, '\n');
         assistant.runs.forEach(r => { if (r.out && r.out.length > 6000) r.out = '…' + r.out.slice(-6000); });
         // collect the pages the assistant searched/read itself as sources
