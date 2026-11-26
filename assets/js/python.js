@@ -4,7 +4,7 @@
     const I18N = window.NexusI18n;
     const t = (k, ...a) => I18N.t(k, ...a);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const WORKER_URL = 'assets/js/pyworker.js?v=4.4';
+    const WORKER_URL = 'assets/js/pyworker.js?v=4.8';
 
     // ------------------------------------------------------------ anti-spam (sliding window, survives reloads)
     const RATE_KEY = 'nexus_rate';
@@ -59,17 +59,49 @@
         return null;
     }
 
-    // On-device AI images (SD-Turbo on WebGPU) — free and unlimited, loaded on first use.
-    const AIIMAGE_URL = new URL('assets/js/aiimage.js?v=4.4', location.href).href;
-    let aiMod = null;
-    const aiLoad = () => { if (!aiMod) { aiMod = import(AIIMAGE_URL); aiMod.catch(() => { aiMod = null; }); } return aiMod; };
+    // On-device AI images (SD-Turbo on WebGPU) — free and unlimited. The model runs in its own worker
+    // (no page freezes) and the worker is closed after a few idle minutes, which frees all its RAM/VRAM.
+    const AIWORKER_URL = new URL('assets/js/aiworker.js?v=4.8', location.href).href;
+    const AI_IDLE_MS = 3 * 60 * 1000;
+    let aiW = null, aiSeq = 0, aiIdle = 0;
+    const aiJobs = new Map();
+    function aiWorker() {
+        if (!aiW) {
+            aiW = new Worker(AIWORKER_URL, { type: 'module', name: 'nexus-ai-image' });
+            aiW.onmessage = e => {
+                const { id, progress, result, error } = e.data || {};
+                const j = aiJobs.get(id); if (!j) return;
+                if (progress != null) { j.progress && j.progress(progress); return; }
+                aiJobs.delete(id);
+                error ? j.reject(new Error(error)) : j.resolve(result);
+                scheduleAiIdle();
+            };
+            aiW.onerror = e => { const err = new Error('AI worker: ' + (e.message || 'failed')); aiJobs.forEach(j => j.reject(err)); aiJobs.clear(); try { aiW.terminate(); } catch (x) { } aiW = null; };
+        }
+        clearTimeout(aiIdle);
+        return aiW;
+    }
+    function scheduleAiIdle() {
+        clearTimeout(aiIdle);
+        aiIdle = setTimeout(() => { if (aiW && !aiJobs.size) { aiW.terminate(); aiW = null; } }, AI_IDLE_MS);
+    }
+    function aiCall(op, args, progress) {
+        return new Promise((resolve, reject) => {
+            const id = ++aiSeq;
+            aiJobs.set(id, { resolve, reject, progress });
+            aiWorker().postMessage({ id, op, args });
+        });
+    }
+    let aiSupported = null;
+    const aiCanRun = () => aiSupported || (aiSupported = (async () => {
+        try { if (!navigator.gpu) return false; const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); return !!a && a.limits.maxBufferSize >= 512 * 1024 * 1024; } catch (e) { return false; }
+    })());
 
     const RPC = {
-        async ai_supported() { try { return await (await aiLoad()).supported(); } catch (e) { return false; } },
+        async ai_supported() { return aiCanRun(); },
         async ai_image({ prompt, width, height, seed }, progress) {
-            const M = await aiLoad();
-            if (!(await M.supported())) throw new Error('AI_IMAGE_UNSUPPORTED: no WebGPU');
-            const bytes = await M.generate({ prompt, width, height, seed }, progress);
+            if (!(await aiCanRun())) throw new Error('AI_IMAGE_UNSUPPORTED: no WebGPU');
+            const bytes = await aiCall('generate', { prompt, width, height, seed }, progress);
             return { result: bytes, transfer: [bytes] };
         },
         async video_open({ id: wantId, w, h, fps, name, channels, sampleRate }) {

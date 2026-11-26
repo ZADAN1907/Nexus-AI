@@ -1703,3 +1703,9 @@ svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
 .pm-lb-tools { position: fixed; top: 16px; right: 16px; display: flex; gap: 8px; }
 .pm-lb-tools .pm-btn { width: 40px; height: 40px; background: rgba(255,255,255,.12); }
 .pm-lb-tools .pm-btn:hover { background: rgba(255,255,255,.22); }
+
+/* ===== v4.8: lighter loading animation (compositor-only, no full repaints) ===== */
+.media-ph::before { display: none; }
+.media-ph::after { inset: 0 auto 0 0; width: 55%; background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--text) 8%, transparent), transparent); background-size: 100% 100%; transform: translateX(-100%); animation: mediaShine 1.8s linear infinite; will-change: transform; }
+@keyframes mediaShine { to { transform: translateX(290%); } }
+.pm-btn { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(0,0,0,.62); }

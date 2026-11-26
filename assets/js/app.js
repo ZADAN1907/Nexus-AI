@@ -660,6 +660,36 @@ animate(render, seconds=6, music="epic")
 
     // ------------------------------------------------------- terminal steps (the assistant's own code runs)
     const runFiles = new Map();   // in-memory output files: `${m.ts}:${i}` -> [{name, mime, data}]
+    // Created files are also kept in IndexedDB, so pictures/videos are still there after closing or reloading the page.
+    const fileStore = (() => {
+        let dbp = null;
+        const open = () => dbp || (dbp = new Promise((res, rej) => {
+            const r = indexedDB.open('nexus-files', 1);
+            r.onupgradeneeded = () => r.result.createObjectStore('files');
+            r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+        }));
+        const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('files', mode); const q = fn(t.objectStore('files')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+        return {
+            get: k => tx('readonly', s => s.get(k)).catch(() => null),
+            async put(k, files) {
+                try {
+                    const v = files.filter(f => f.data && f.data.byteLength < 60 * 1048576).map(f => ({ name: f.name, mime: f.mime, data: f.data }));
+                    if (!v.length) return;
+                    await tx('readwrite', s => s.put(v, k));
+                    const keys = await tx('readonly', s => s.getAllKeys());
+                    if (keys.length > 120) { keys.sort((a, b) => parseInt(a, 10) - parseInt(b, 10)); await tx('readwrite', s => { keys.slice(0, keys.length - 120).forEach(x => s.delete(x)); return null; }); }
+                } catch (e) { /* storage full or blocked: files stay in memory only */ }
+            }
+        };
+    })();
+    function keepFiles(key, files) { runFiles.set(key, files); fileStore.put(key, files); }
+    // a card whose files are not in memory: look in IndexedDB first, then rebuild the card
+    const restoring = new Set();
+    function restoreFiles(key, onFound, onMissing) {
+        if (restoring.has(key)) return;
+        restoring.add(key);
+        fileStore.get(key).then(v => { restoring.delete(key); if (v && v.length) { runFiles.set(key, v); onFound(); } else onMissing(); });
+    }
     function runCard(seg, m, i) {
         const st = (m.runs && m.runs[i]) || { status: seg.complete ? 'queued' : 'writing' };
         const el = document.createElement('div');
@@ -699,6 +729,10 @@ animate(render, seconds=6, music="epic")
             const g = document.createElement('div'); g.className = 'py-media'; window.NexusPy.renderFiles(g, mem); filesBox.appendChild(g);
             const media = mem.find(f => /^video\//.test(f.mime)) || mem.find(f => /^image\//.test(f.mime)) || mem.find(f => /\.(xlsx|csv|docx|pptx|pdf)$/i.test(f.name));
             if (media && st.status === 'ok') filesBox.appendChild(deriveBar(media.name, /^video\//.test(media.mime) ? 'video' : /^image\//.test(media.mime) ? 'image' : (media.name.split('.').pop() || '').toLowerCase()));
+        } else if (nFiles && st.status === 'ok' && (seg.lang === 'python' || seg.lang === 'sh') && !el.dataset.noStore && !restoreTried.has(m.ts + ':' + i)) {
+            filesBox.innerHTML = `<div class="run-note"><span class="spinner"></span></div>`;
+            restoreTried.add(m.ts + ':' + i);
+            restoreFiles(m.ts + ':' + i, () => { cardCache.delete(m.ts + ':' + i); el.replaceWith(toolCard(seg, m, i)); }, () => { cardCache.delete(m.ts + ':' + i); el.replaceWith(toolCard(seg, m, i)); });
         } else if (nFiles && st.status === 'ok' && (seg.lang === 'python' || seg.lang === 'sh')) {
             filesBox.innerHTML = `<div class="run-missing"><span>${ico('folder', 14)} ${esc(st.files.map(f => f.name).join(', '))}</span><button type="button" class="py-btn">${ico('refresh', 12)} ${esc(t('runAgain'))}</button></div><div class="run-note">${esc(t('runNotSaved'))}</div>`;
             filesBox.querySelector('button').onclick = async () => {
@@ -706,7 +740,7 @@ animate(render, seconds=6, music="epic")
                 filesBox.innerHTML = `<div class="run-note"><span class="spinner"></span> ${esc(t('runRunning'))}</div>`;
                 try {
                     const res = await window.NexusPy.runSession(seg.body, sessionId(), { lang: seg.lang });
-                    runFiles.set(m.ts + ':' + i, res.files);
+                    keepFiles(m.ts + ':' + i, res.files);
                     const g = document.createElement('div'); g.className = 'py-media'; window.NexusPy.renderFiles(g, res.files);
                     filesBox.innerHTML = ''; filesBox.appendChild(g);
                 } catch (e) { filesBox.innerHTML = `<div class="run-note err">${esc(e.message)}</div>`; }
@@ -724,7 +758,25 @@ animate(render, seconds=6, music="epic")
             if (o && isMediaRun(segs[k], m)) o.replaceWith(toolCard(segs[k], m, k));
         }
     }
-    function toolCard(seg, m, i) { return seg.lang === 'app' && A ? appCard(seg, m, i) : isMediaRun(seg, m) ? mediaCard(seg, m, i) : runCard(seg, m, i); }
+    const cardCache = new Map();
+    const restoreTried = new Set();
+    function buildToolCard(seg, m, i) { return seg.lang === 'app' && A ? appCard(seg, m, i) : isMediaRun(seg, m) ? mediaCard(seg, m, i) : runCard(seg, m, i); }
+    function toolCard(seg, m, i) {
+        const st = m.runs && m.runs[i];
+        if (!st || !seg.complete || !['ok', 'error', 'stopped'].includes(st.status)) return buildToolCard(seg, m, i);
+        const key = m.ts + ':' + i;
+        const sig = [st.status, (st.files || []).length, runFiles.has(key) ? 1 : 0, isMediaRun(seg, m) ? mediaLater(m, i) : '', m._live ? 1 : 0, (m._open && m._open[i]) ? 1 : 0, LANG.tag].join('|');
+        const c = cardCache.get(key);
+        if (c && c.sig === sig) return c.el;
+        const el = buildToolCard(seg, m, i);
+        cardCache.set(key, { sig, el });
+        if (cardCache.size > 300) cardCache.delete(cardCache.keys().next().value);
+        return el;
+    }
+    function mediaLater(m, i) {
+        const segs = splitBlocks(m.content, true).filter(x => x.kind === 'run');
+        return segs.slice(i + 1).some((x, k) => isMediaRun(x, m) && (() => { const r = m.runs && m.runs[i + 1 + k]; return !r || r.status !== 'error' || m._live; })()) ? 1 : 0;
+    }
 
     // ------------------------------------------------------- pictures & videos: no code, just a "creating…" card
     const MEDIA_RE = /\b(ai_images?|slideshow|animate|Video|save_video|canvas|kenburns)\s*\(|\.(png|jpe?g|webp|gif|mp4)\b/;
@@ -755,8 +807,7 @@ animate(render, seconds=6, music="epic")
         el.className = 'media-step st-' + st.status;
         el.dataset.run = i;
         el.dataset.kind = kind;
-        const segs = splitBlocks(m.content, true).filter(x => x.kind === 'run');
-        const later = segs.slice(i + 1).some((x, k) => isMediaRun(x, m) && (() => { const r = m.runs && m.runs[i + 1 + k]; return !r || r.status !== 'error' || m._live; })());
+        const later = mediaLater(m, i);
         const mem = runFiles.get(m.ts + ':' + i);
         const busy = ['writing', 'queued', 'running'].includes(st.status) || (st.status === 'error' && m._live);
         if (later || (st.status === 'ok' && !(st.files || []).length && !(mem && mem.length))) { el.hidden = true; return el; }
@@ -776,6 +827,11 @@ animate(render, seconds=6, music="epic")
             const g = document.createElement('div'); g.className = 'py-media'; window.NexusPy.renderFiles(g, mem); filesBox.appendChild(g);
             const media = mem.find(f => /^video\//.test(f.mime)) || mem.find(f => /^image\//.test(f.mime));
             if (media) filesBox.appendChild(deriveBar(media.name, /^video\//.test(media.mime) ? 'video' : 'image'));
+        } else if ((st.files || []).length && !restoreTried.has(m.ts + ':' + i)) {
+            restoreTried.add(m.ts + ':' + i);
+            filesBox.innerHTML = `<div class="media-ph ${kind} gone"><div class="media-ph-in"><span class="spinner"></span></div></div>`;
+            const again = () => { cardCache.delete(m.ts + ':' + i); const cur = el.isConnected ? el : null; if (cur) cur.replaceWith(toolCard(seg, m, i)); };
+            restoreFiles(m.ts + ':' + i, again, again);
         } else if ((st.files || []).length) {
             const tr = LANG.base === 'tr';
             filesBox.innerHTML = `<div class="media-ph ${kind} gone"><div class="media-ph-in"><span class="media-ico">${ico(kind === 'video' ? 'video' : 'image', 30)}</span><div class="media-sub">${tr ? 'Sayfa yenilendiği için dosya bellekte yok' : 'Not kept after reload'}</div><button type="button" class="py-btn">${ico('refresh', 12)} ${esc(t('runAgain'))}</button></div></div>`;
@@ -785,7 +841,7 @@ animate(render, seconds=6, music="epic")
                 const fresh = mediaCard(seg, m, i); el.replaceWith(fresh);
                 try {
                     const res = await window.NexusPy.runSession(seg.body, sessionId(), { lang: 'python', onStatus: x => { m.runs[i].live = x; updateMediaProgress(document.querySelector(`.media-step[data-run="${i}"]`), x, m); } });
-                    runFiles.set(m.ts + ':' + i, res.files); m.runs[i] = { ...st, status: 'ok', files: res.files.map(f => ({ name: f.name, size: f.data.byteLength, mime: f.mime })) };
+                    keepFiles(m.ts + ':' + i, res.files); m.runs[i] = { ...st, status: 'ok', files: res.files.map(f => ({ name: f.name, size: f.data.byteLength, mime: f.mime })) };
                 } catch (e) { m.runs[i] = { ...st, status: 'error', error: e.message }; }
                 delete m._live;
                 const cur = document.querySelector(`.media-step[data-run="${i}"]`); if (cur) cur.replaceWith(mediaCard(seg, m, i));
@@ -1737,7 +1793,7 @@ animate(render, seconds=6, music="epic")
             r.status = 'ok'; r.ms = res.ms;
             r.repr = res.repr && res.repr !== 'None' ? res.repr : null;
             r.files = res.files.map(f => ({ name: f.name, size: f.data.byteLength, mime: f.mime }));
-            runFiles.set(assistant.ts + ':' + i, res.files);
+            keepFiles(assistant.ts + ':' + i, res.files);
         } catch (e) {
             if (e.stopped) r.status = 'stopped';
             else { r.status = 'error'; r.error = e.message; r.ms = e.ms; }
