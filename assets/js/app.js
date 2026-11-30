@@ -182,7 +182,7 @@ IMAGES — you make them yourself with Python in YOUR TERMINAL. You HAVE a real 
 - Common: "type": pptx|docx|pdf|xlsx; "title"; "subtitle"; "author" (only if the user gives one); "theme": midnight|ocean|sunset|forest|royal|minimal|coral|slate.
 - pptx → "slides" (8-14; first "title", last "closing"), each {"layout","title","notes"} plus: title/closing/section: subtitle (closing may list 3-4 key points as "- " lines in subtitle) | agenda: layout "section" + bullets | bullets: bullets (3-6, "**Label:** text" style reads best) | two-column: left/right {heading, bullets} | stats: stats (3-6) [{value,label,description}] | chart: chart {type: bar|line|pie|doughnut, labels, series [{name, values}]} + "takeaway" (one sentence: what the chart shows) | table: table {headers, rows} + "takeaway" | timeline: steps [{label,title,text}] | quote: quote, author. IMAGES: the title slide and up to 3 bullets/two-column slides may have "image": "short ENGLISH photo prompt (subject, setting, style, lighting — no text, no logos)"; never on chart/table/stats slides. Vary layouts; speaker notes 2-3 sentences.
 - docx/pdf → "summary" + optional "coverImage": "english photo prompt" + "sections": [{"heading","level":1|2,"paragraphs":[…],"bullets"?,"numbered"?,"table"?:{"headers","rows","caption"},"chart"?:{"type","title","labels","series"},"quote"?:{"quote","author"},"callout"?,"image"?: "english prompt (max 2 sections)"}] — rich real content: a report/article is 1200-2500 words (7-12 sections; every main section 2-4 substantial paragraphs of 70-140 words, not just bullets), with at least one table and one chart when the topic has numbers. **bold** allowed.
-- ACCURACY (very important): every number, date, price, law and name must be TRUE. Use the WEB SEARCH RESULTS in the message when given and prefer the newest figures (it is ${new Date().getFullYear()}); never invent statistics — if you are not sure of a figure, leave it out or mark it "tahmini"/"estimate" with the year. Add top-level "sources": [{"title","url"}] listing ONLY web results you actually used (never made-up URLs); omit it for personal documents (CV, letter, petition, invitation).
+- ACCURACY (very important): every number, date, price, law and name must be TRUE. Use the WEB SEARCH RESULTS in the message when given and prefer the newest figures (it is ${new Date().getFullYear()}); never invent statistics: a figure that is NOT in the web results must be well-known and stable, otherwise leave it out or write it as an estimate ("tahmini"/"estimate") with its year. Add top-level "sources": [{"title","url"}] listing ONLY web results you actually used (never made-up URLs); omit it for personal documents (CV, letter, petition, invitation).
 - xlsx → "currency": ${localCurrency()} unless implied otherwise; "sheets": [{"name","title","description","columns":[{"header","type": text|number|currency|percent|date,"formula"?: "=C{r}-D{r}"}],"rows":[[…]],"totals":bool}]. Plain JSON numbers, percents as fractions, dates YYYY-MM-DD, {r} = current row. 10-30 realistic rows if no data given.
 - slides → pptx; data/tables/budgets → xlsx; PDF only when asked; else docx. To change a file, output the complete updated block.`);
         else parts.push('DOCUMENTS — for a presentation, Word/PDF document or Excel file, reply with a ```nexus-doc JSON block (the app builds the real file); never paste file content as plain text.');
@@ -1243,7 +1243,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             .replace(/(^|\s)(hazırla|hazirla|oluştur|olustur|yap|yaz|create|make|write|prepare|build|generate)(r|ar|ır|ın|sana|abilir misin|ar mısın|ır mısın|mısın|misin|s)?(?=\s|$|[.!?,])/gi, ' ')
             .replace(/[.!?"“”]+/g, ' ').replace(/\s+/g, ' ').trim();
         if (q.length < 3) q = text;
-        return (q.slice(0, 160) + ' ' + new Date().getFullYear() + ' güncel veriler istatistik').replace(/ güncel veriler istatistik$/, LANG.base === 'tr' ? ' güncel veriler istatistik' : ' latest data statistics');
+        return q.slice(0, 160) + ' ' + new Date().getFullYear();
     }
     function needsAutoSearch(text) { return text.length < 500 && AUTO_SEARCH_RE.test(text); }
     // Turn a follow-up ("peki ya euro?") into a standalone search query using the conversation.
@@ -1540,7 +1540,8 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             body.innerHTML = sourcesHtml(sources) + `<span class="reasoning-note">${esc(t('thinking'))}</span>`;
         }
         if (mode) extra += `\n\n[Nexus: ${MODE_NOTE[mode]}]`;
-        const M = MODES[mode] || {};
+        // a document asked for without the document mode still gets the long output budget (full reports are big)
+        const M = MODES[mode] || (RE_DOC.test(text || '') && !files.length ? { tokens: 16000 } : {});
 
         const assistant = { role: 'assistant', content: '', sources, ts: Date.now(), runs: [], mode: mode || undefined, _live: true };
         let full = '';

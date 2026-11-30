@@ -129,7 +129,38 @@
         if (lastBrace > 0) { v = tryParse(t.slice(0, lastBrace + 1)); if (v !== undefined) return v; }
         v = tryParse(closeTruncated(t).replace(/,\s*([}\]])/g, '$1'));
         if (v !== undefined) return v;
+        // structural slips in long answers: a missing "}" before ",{" or a missing "]" / "}" before the other closer
+        v = tryParse(structFix(t).replace(/,\s*([}\]])/g, '$1'));
+        if (v !== undefined) return v;
+        v = tryParse(structFix(closeTruncated(t)).replace(/,\s*([}\]])/g, '$1'));
+        if (v !== undefined) return v;
         throw new Error('Invalid JSON');
+    }
+    function structFix(src) {
+        let out = '', inStr = false, esc = false, expectKey = false;
+        const stack = [];
+        for (let i = 0; i < src.length; i++) {
+            const ch = src[i];
+            if (inStr) { out += ch; if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+            if (ch === '"') { inStr = true; expectKey = false; out += ch; continue; }
+            if (ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t') { out += ch; continue; }
+            const top = stack[stack.length - 1];
+            if (ch === '{' || ch === '[') {
+                if (top === '{' && expectKey && ch === '{' && stack.length > 1) { out = out.replace(/,\s*$/, '') + '},'; stack.pop(); }
+                stack.push(ch); expectKey = ch === '{'; out += ch; continue;
+            }
+            if (ch === '}' || ch === ']') {
+                const want = ch === '}' ? '{' : '[';
+                if (!stack.includes(want)) continue;            // stray closer
+                while (stack[stack.length - 1] !== want) out += stack.pop() === '{' ? '}' : ']';
+                stack.pop(); out += ch; expectKey = false; continue;
+            }
+            if (ch === ',') { out += ch; expectKey = top === '{'; continue; }
+            if (ch === ':') { expectKey = false; out += ch; continue; }
+            out += ch;
+        }
+        while (stack.length) out += stack.pop() === '{' ? '}' : ']';
+        return out;
     }
 
     function normalizeSpec(spec) {
