@@ -1551,7 +1551,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         const sid = sessionId();
         const ctx = { uploaded: false, rawUploads, sid, mode, request: text, reviews: 0 };
         const notes = [];
-        let docChecks = 0, appFixes = 0, parseRetries = 0, shrinkRetries = 0, waitRetries = 0, skipStream = false, autoRun = false, emptyRetry = false, noMedia = 0;
+        let docChecks = 0, plainFix = false, docRemoved = '', appFixes = 0, parseRetries = 0, shrinkRetries = 0, waitRetries = 0, skipStream = false, autoRun = false, emptyRetry = false, noMedia = 0;
         PROMPT_CTX.mode = mode || ''; PROMPT_CTX.request = text || ''; PROMPT_CTX.scale = 1;
         const continueNote = () => { full += '\n\n'; body.insertAdjacentHTML('beforeend', `<span class="reasoning-note">${esc(t('thinking'))}</span>`); scrollToBottom(); };
         try {
@@ -1642,8 +1642,8 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                     continue;
                 }
                 // document mode answered with plain text → turn that text into the real file (once)
-                if (docChecks < 1 && C && mode === 'doc' && !assistant.runs.length && full.trim().length > 150 && !splitBlocks(full, true).some(x => x.kind === 'doc')) {
-                    docChecks++;
+                if (!plainFix && C && mode === 'doc' && !docRemoved && !assistant.runs.some(r => /^(python|sh)$/.test((r && (r.kind || r.lang)) || '')) && full.trim().length > 150 && !splitBlocks(full, true).some(x => x.kind === 'doc')) {
+                    plainFix = true;
                     const prev = full; full = ''; assistant.content = '';
                     notes.push(`[NEXUS] DOCUMENT MODE: you wrote the answer as plain text, but the user needs a real file and it was NOT shown. Turn it into ONE complete \`\`\`nexus-doc JSON block now — keep every fact, expand thin parts into full paragraphs, add a table/chart when there are numbers and "sources" from the web results — then one short sentence. Your text:\n${prev.slice(0, 20000)}`);
                     body.innerHTML = sourcesHtml(sources) + `<span class="reasoning-note">${esc(t('reviewing'))}</span>`;
@@ -1654,7 +1654,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                     const docSeg = splitBlocks(full, true).filter(x => x.kind === 'doc' && x.complete).pop();
                     const iss = docSeg && docIssues(docSeg);
                     if (iss) {
-                        docChecks++;
+                        docChecks++; docRemoved = docSeg.raw;
                         full = full.replace(docSeg.raw, '').replace(/\n{3,}/g, '\n\n');
                         assistant.content = full;
                         notes.push(`[NEXUS SELF-CHECK] The document you just wrote was NOT shown to the user because it has problems:\n- ${iss.join('\n- ')}\nWrite the COMPLETE corrected nexus-doc block now (all content, fixed), then one short sentence.\nYour previous block for reference:\n${docSeg.body.slice(0, 30000)}`);
@@ -1678,6 +1678,8 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             stopAgent = null;
             lastSend = Math.max(lastSend, Date.now());
         }
+        // the corrected document never came back → show the first version instead of losing the file
+        if (docRemoved && C && !splitBlocks(full, true).some(x => x.kind === 'doc' && x.complete)) full = (mode === 'doc' ? '' : full.trim() + '\n\n') + docRemoved + '\n';
         if (!full.trim()) { if (agentStopped) { div.remove(); return; } full = t('apiError', 'empty response — please send the message again'); }
         assistant.content = full.replace(/\n{3,}$/, '\n');
         delete assistant._live;
