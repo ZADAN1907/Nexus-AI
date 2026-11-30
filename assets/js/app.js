@@ -408,7 +408,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (!messages.length) renderWelcome();
         messages.forEach((m, i) => renderMessage(m, i, false));
         renderChatHistory();
-        chatbox.scrollTop = chatbox.scrollHeight;
+        chatbox.scrollTop = messages.length ? chatbox.scrollHeight : 0;   // empty chat: start at the top (logo)
     }
     function deleteChat(id) {
         chats = chats.filter(c => c.id !== id);
@@ -448,6 +448,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         w.querySelectorAll('.quick-card').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
         w.querySelectorAll('.prompt-button').forEach(b => b.addEventListener('click', () => { userInput.value = b.textContent; handleSend(); }));
         chatbox.appendChild(w);
+        chatbox.scrollTop = 0; requestAnimationFrame(() => { if (w.isConnected) chatbox.scrollTop = 0; });
     }
     function removeWelcome() { const w = $('welcome'); if (w) w.remove(); }
 
@@ -2015,6 +2016,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         initVoiceRecognition();
         stopSpeaking();
         document.addEventListener('visibilitychange', () => document.body.classList.toggle('page-hidden', document.hidden));
+        try { history.scrollRestoration = 'manual'; } catch (e) { } window.scrollTo(0, 0);
         initAuth();
         if (window.innerWidth > 768) userInput.focus();
     }

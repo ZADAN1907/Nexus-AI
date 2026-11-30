@@ -93,7 +93,7 @@
     function status(id, state, info) { if (window.NexusModels) window.NexusModels.setStatus(id, state, info); }
 
     let gpuP = null;
-    const hasGpu = () => gpuP || (gpuP = (async () => { try { return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (e) { return false; } })());
+    const hasGpu = () => gpuP || (gpuP = (async () => { try { if (window.NexusLightDevice && window.NexusLightDevice()) return false; return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (e) { return false; } })());   // phones: no 330 MB Kokoro, Piper only
 
     // ---------------------------------------------------------------- choose a voice
     function systemVoice(lang, gender) {

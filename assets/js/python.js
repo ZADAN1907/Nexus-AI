@@ -133,18 +133,73 @@
         if (window.NexusModels) { window.NexusModels.register({ id: 'image.cloud', kind: 'image', name: 'FLUX.1 schnell (bulut yedeği)', caps: ['text2img'], runtime: 'server', provider: 'Cloudflare', size: '—', license: 'Apache-2.0', repo: 'https://huggingface.co/black-forest-labs/FLUX.1-schnell', cost: 'Paylaşılan ücretsiz kota: günde 10.000 nöron (≈170 görsel), sadece WebGPU olmayan cihazlar için', priority: 40 }); window.NexusModels.setStatus('image.cloud', on ? 'idle' : 'unavailable', on ? '' : 'yapılandırılmamış'); }
         return on;
     }).catch(() => false));
+    // Phones, tablets and low-memory computers never download the 2.4 GB on-device image model (it runs out of
+    // memory and the page crashes); they use the free Pollinations service instead.
+    const isLightDevice = () => {
+        const ua = navigator.userAgent || '';
+        const mobile = (navigator.userAgentData && navigator.userAgentData.mobile) || /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+        const lowMem = navigator.deviceMemory && navigator.deviceMemory < 6;
+        let forced = false; try { forced = localStorage.getItem('nexusForceLight') === '1'; } catch (e) { }
+        return !!(mobile || lowMem || forced);
+    };
+    window.NexusLightDevice = isLightDevice;
     let aiSupported = null;
     const aiCanRun = () => aiSupported || (aiSupported = (async () => {
+        if (isLightDevice()) return false;
         try { if (!navigator.gpu) return false; const a = await navigator.gpu.requestAdapter(); return !!a && a.limits.maxBufferSize >= 512 * 1024 * 1024; } catch (e) { return false; }
     })());
+
+    // Free cloud images (Pollinations, no key): the request goes from the visitor's own browser, so the anonymous
+    // limit (about one picture per 15 s) is per visitor, not shared by everyone. Requests are spaced and retried.
+    const POLL_GAP_MS = 15500;
+    let pollLast = 0, pollChain = Promise.resolve();
+    function pollinations(prompt, width, height, seed, progress) {
+        const job = pollChain.then(async () => {
+            const sc = Math.min(1, 1024 / Math.max(width, height)) * Math.max(1, 1024 / Math.max(width, height));
+            const W = Math.round(width * sc / 16) * 16, H = Math.round(height * sc / 16) * 16;
+            const extra = Math.round(H * 0.07 / 16) * 16 || 16;     // a strip at the bottom holds the service's mark; cut off below
+            const sd = seed == null ? Math.floor(Math.random() * 1e9) : seed;
+            const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(String(prompt).slice(0, 900)) + `?width=${W}&height=${H + extra}&seed=${sd}&nologo=true&model=flux`;
+            for (let attempt = 0; attempt < 4; attempt++) {
+                let wait = pollLast + POLL_GAP_MS - Date.now();
+                while (wait > 0) { progress && progress('Sırada… ' + Math.ceil(wait / 1000) + ' sn'); await new Promise(r => setTimeout(r, Math.min(1000, wait))); wait = pollLast + POLL_GAP_MS - Date.now(); }
+                pollLast = Date.now();
+                progress && progress('AI görsel oluşturuluyor…');
+                const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 90000);
+                let r;
+                try { r = await fetch(url, { signal: ctl.signal }); } catch (e) { clearTimeout(tm); if (attempt === 3) throw new Error('cloud image timed out'); continue; }
+                clearTimeout(tm);
+                if (r.status === 429 || r.status >= 500) { pollLast = Date.now() + (r.status === 429 ? 5000 : 0); continue; }
+                if (!r.ok) throw new Error('cloud image HTTP ' + r.status);
+                const blob = await r.blob();
+                if (!/^image\//.test(blob.type || 'image/')) throw new Error('cloud image: not an image');
+                const bmp = await createImageBitmap(blob);
+                const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = Math.max(1, Math.round(bmp.height * H / (H + extra)));
+                cv.getContext('2d').drawImage(bmp, 0, 0); bmp.close && bmp.close();
+                const out = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.93));
+                return out.arrayBuffer();
+            }
+            throw new Error('cloud image is busy, try again in a minute');
+        });
+        pollChain = job.catch(() => { });
+        return job;
+    }
+    if (window.NexusModels) window.NexusModels.register({ id: 'image.pollinations', kind: 'image', name: 'Pollinations FLUX (telefon / zayıf cihaz)', caps: ['text2img'], runtime: 'server', provider: 'Pollinations', size: '—', license: 'Hizmet koşulları', repo: 'https://pollinations.ai', cost: 'Ücretsiz, anahtarsız; ziyaretçi başına yaklaşık 15 sn\'de 1 görsel', priority: 30 });
 
     const RPC = {
         async ai_supported() { return aiAllowed() && aiCanRun(); },
         async ai_image({ prompt, width, height, seed, init, strength }, progress) {
             if (!aiAllowed()) throw new Error('AI_IMAGE_UNSUPPORTED: on-device AI models are disabled by the user (WebGPU off)');
             if (!(await aiCanRun())) {
-                mstat('image.sd-turbo', 'unavailable', 'WebGPU yok');
-                if (!init && await cloudImageEnabled()) {
+                mstat('image.sd-turbo', 'unavailable', isLightDevice() ? 'telefon / zayıf cihaz' : 'WebGPU yok');
+                if (init) throw new Error('AI_IMAGE_UNSUPPORTED: editing a picture needs a computer with WebGPU');
+                try {
+                    mstat('image.pollinations', 'running');
+                    const buf = await pollinations(prompt, width, height, seed, t => { mstat('image.pollinations', 'running', t); progress && progress(t); });
+                    mstat('image.pollinations', 'ready'); log('ai_image', 'Bulut görsel (Pollinations): ' + prompt, 'ok');
+                    return { result: buf, transfer: [buf] };
+                } catch (e) { mstat('image.pollinations', 'error', e.message); if (!(await cloudImageEnabled())) throw new Error('AI_IMAGE_CLOUD_FAILED: ' + e.message); }
+                if (await cloudImageEnabled()) {
                     mstat('image.cloud', 'running');
                     progress && progress('AI görsel (bulut) oluşturuluyor…');
                     try {
