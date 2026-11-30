@@ -1058,9 +1058,9 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     async function repairSpec(raw) {
         const res = await fetch(API_BASE + '/api/chat', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: 'openai/gpt-oss-20b', stream: false, json: true, temperature: 0, max_tokens: 12000, reasoning: 'low', messages: [
+            body: JSON.stringify({ model: 'openai/gpt-oss-20b', stream: false, json: true, temperature: 0, max_tokens: 16000, reasoning: 'low', messages: [
                 { role: 'system', content: 'You repair broken JSON. Return ONLY the corrected, complete, valid JSON object with the same content and structure. No markdown, no commentary.' },
-                { role: 'user', content: String(raw).slice(0, 20000) }] })
+                { role: 'user', content: String(raw).slice(0, 48000) }] })
         });
         if (!res.ok) throw new Error('repair failed');
         const data = await res.json();

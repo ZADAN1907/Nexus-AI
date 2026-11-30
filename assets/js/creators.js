@@ -166,6 +166,11 @@
     function normalizeSpec(spec) {
         if (!spec || typeof spec !== 'object') throw new Error('Empty spec');
         if (Array.isArray(spec)) spec = { slides: spec };
+        // a whole document wrapped in another key (e.g. {"slides":[{ "type":"docx", "sections":[…] }]}) → unwrap it
+        for (const k of ['slides', 'document', 'doc', 'spec', 'data', 'content', 'file', 'report']) {
+            const v = spec[k], o = Array.isArray(v) && v.length === 1 ? v[0] : v;
+            if (o && typeof o === 'object' && !Array.isArray(o) && o !== spec && (Array.isArray(o.sections) || Array.isArray(o.sheets) || Array.isArray(o.slides))) { spec = o; break; }
+        }
         let type = String(spec.type || spec.format || '').toLowerCase().replace(/^\./, '');
         const map = { powerpoint: 'pptx', ppt: 'pptx', presentation: 'pptx', slides: 'pptx', word: 'docx', doc: 'docx', document: 'docx', excel: 'xlsx', xls: 'xlsx', spreadsheet: 'xlsx', sheet: 'xlsx', csv: 'xlsx' };
         type = map[type] || type;
