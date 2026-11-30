@@ -69,6 +69,7 @@
     const str = v => (v == null ? '' : typeof v === 'string' ? v : typeof v === 'number' ? String(v) : (v.text || v.title || v.name || JSON.stringify(v)));
     const NUMERIC = /^\s*[-+−]?\s*(?:[$€£₺¥%]\s*)?[\d.,]+\s*(?:%|‰|[kKmMbB]n?|bin|milyon|milyar|TL|TRY|USD|EUR|MW|GW|kWh|MWh|GWh|m²|m2|km|kg|ton|adet|yıl|ay|gün|x)?\s*$/;
     const isNumeric = v => NUMERIC.test(String(v == null ? '' : v)) && /\d/.test(String(v));
+    const srcHost = u => { try { const h = new URL(u).hostname.replace(/^www\./, ''); return /news\.google\.|bing\.com|duckduckgo/.test(h) ? '' : h; } catch (e) { return ''; } };
     function sourcesOf(spec) {
         return arr(spec.sources || spec.references || spec.kaynaklar).map(x => typeof x === 'string' ? { title: x.replace(/^https?:\/\//, '').slice(0, 120), url: /^https?:\/\//.test(x) ? x : '' } : { title: str(x.title || x.name || x.url || ''), url: str(x.url || x.link || '') })
             .filter(x => x.title || x.url).slice(0, 12);
@@ -473,7 +474,7 @@
                 list.forEach((x, k) => {
                     runs.push({ text: `${k + 1}. `, options: { bold: true, color: T.primary, fontSize: fs2, fontFace: FONT } });
                     runs.push({ text: x.title || x.url, options: { color: T.text, fontSize: fs2, fontFace: FONT, ...(x.url ? { hyperlink: { url: x.url } } : {}) } });
-                    runs.push({ text: x.url && x.title ? '  ' + x.url.replace(/^https?:\/\//, '').slice(0, 70) : '', options: { color: T.muted, fontSize: fs2 - 2, fontFace: FONT, breakLine: k < list.length - 1, paraSpaceAfter: 6 } });
+                    runs.push({ text: x.url && x.title && srcHost(x.url) ? '  ' + srcHost(x.url) : '', options: { color: T.muted, fontSize: fs2 - 2, fontFace: FONT, breakLine: k < list.length - 1, paraSpaceAfter: 6 } });
                 });
                 slide.addText(runs, { x: M, y: top, w: W - 2 * M, h: ch, valign: 'top', margin: 0, fit: 'shrink' });
                 return;
@@ -756,7 +757,7 @@
         if (srcs.length) {
             children.push(new D.Paragraph({ heading: D.HeadingLevel.HEADING_1, children: [new D.TextRun({ text: window.NexusI18n && window.NexusI18n.LANG.base === 'tr' ? 'Kaynaklar' : 'Sources' })] }));
             const srcInst = ++numInstance;
-            srcs.forEach(x => children.push(new D.Paragraph({ numbering: { reference: 'nx-numbers', level: 0, instance: srcInst }, spacing: { after: 80 }, children: x.url ? [new D.ExternalHyperlink({ link: x.url, children: [new D.TextRun({ text: x.title || x.url, style: 'Hyperlink', color: T.docPrimary, underline: {} })] }), ...(x.title ? [new D.TextRun({ text: '  ' + x.url.replace(/^https?:\/\//, '').slice(0, 80), size: 18, color: '9CA3AF' })] : [])] : [new D.TextRun({ text: x.title })] })));
+            srcs.forEach(x => children.push(new D.Paragraph({ numbering: { reference: 'nx-numbers', level: 0, instance: srcInst }, spacing: { after: 80 }, children: x.url ? [new D.ExternalHyperlink({ link: x.url, children: [new D.TextRun({ text: x.title || x.url, style: 'Hyperlink', color: T.docPrimary, underline: {} })] }), ...(x.title && srcHost(x.url) ? [new D.TextRun({ text: '  ' + srcHost(x.url), size: 18, color: '9CA3AF' })] : [])] : [new D.TextRun({ text: x.title })] })));
         }
         const doc = new D.Document({
             creator: spec.author || 'Nexus AI', title: spec.title, description: spec.subtitle || '',
@@ -856,7 +857,7 @@
         const srcList = sourcesOf(spec);
         if (srcList.length) {
             content.push({ text: window.NexusI18n && window.NexusI18n.LANG.base === 'tr' ? 'Kaynaklar' : 'Sources', style: 'h1' });
-            content.push({ ol: srcList.map(x => x.url ? { text: [{ text: clean(x.title || x.url), link: x.url, color: P, decoration: 'underline' }, ...(x.title ? [{ text: '  ' + x.url.replace(/^https?:\/\//, '').slice(0, 80), fontSize: 8.5, color: '#9CA3AF' }] : [])] } : { text: clean(x.title) }), style: 'list', markerColor: P });
+            content.push({ ol: srcList.map(x => x.url ? { text: [{ text: clean(x.title || x.url), link: x.url, color: P, decoration: 'underline' }, ...(x.title && srcHost(x.url) ? [{ text: '  ' + srcHost(x.url), fontSize: 8.5, color: '#9CA3AF' }] : [])] } : { text: clean(x.title) }), style: 'list', markerColor: P });
         }
         const titleShort = clean(stripMd(spec.title)).slice(0, 80);
         const dd = {

@@ -175,7 +175,7 @@ WEB SEARCH — attached search results (or your own nexus-search results) are re
 FILES — uploaded files arrive as extracted text (images as a description) and also sit in the terminal's working folder. To change an uploaded Word/Excel/PowerPoint file keep its format: edit it in the terminal with python-docx / openpyxl / python-pptx, change only what was asked, save "<name>_edited.<ext>".
 
 IMAGES — you make them yourself with Python in YOUR TERMINAL. You HAVE a real AI image generator: \`await ai_image("english prompt", w, h)\` (free, unlimited, runs on the user's GPU) for photo-realistic pictures, scenes, products, people, places — and the design kit for text, layouts, posters and motion. VIDEO creation is NOT offered in Nexus (it was removed): if asked for a video/animation/MP4, say in one short sentence that video creation is not available and offer a picture instead — never write video code.`);
-        if (wantDoc) parts.push(`CREATING FILES — you CAN create real PowerPoint (.pptx), Word (.docx), PDF and Excel (.xlsx) files. Never say you cannot; never paste file content as plain text. Reply with ONE block of strict JSON (double quotes, no comments/trailing commas) + one short sentence:
+        if (wantDoc) parts.push(`CREATING FILES — you CAN create real PowerPoint (.pptx), Word (.docx), PDF and Excel (.xlsx) files. Never say you cannot; never paste file content as plain text. Reply with ONE block of strict JSON (double quotes, no comments/trailing commas) + one short sentence (the app builds and shows the file by itself — never tell the user to copy or paste the JSON):
 \`\`\`nexus-doc
 {"type":"pptx","title":"…","subtitle":"…","theme":"ocean","slides":[…]}
 \`\`\`
@@ -1419,6 +1419,10 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         } else if (spec.type === 'docx' || spec.type === 'pdf') {
             const secs = spec.sections || [];
             if (!secs.length) iss.push('no sections');
+            const req = (messages.filter(m => m.role === 'user').pop() || {}).content || '';
+            const arr = v => Array.isArray(v) ? v.map(x => typeof x === 'object' && x ? Object.values(x).join(' ') : String(x)) : v ? [String(v)] : [];
+            const words = secs.reduce((a, x) => a + [...arr(x.paragraphs), ...arr(x.bullets), ...arr(x.numbered)].join(' ').split(/\s+/).filter(Boolean).length, 0);
+            if (secs.length >= 4 && words < 900 && !RE_PERSONAL_DOC.test(String(req)) && !/(kısa|kisa|özet|ozet|short|brief|summary|tek sayfa|1 sayfa|one page|madde madde)/i.test(String(req))) iss.push(`far too short (${words} words): a real report needs 2-4 substantial paragraphs (70-140 words each) in every main section, concrete facts from the web results, and at least one table and one chart when there are numbers`);
             secs.forEach((x, k) => {
                 const has = (x.paragraphs && x.paragraphs.some(p => String(p).trim())) || (x.bullets && x.bullets.length) || (x.numbered && x.numbered.length) || x.table || x.quote || x.callout;
                 if (!has) iss.push(`section ${k + 1} ("${String(x.heading || '').slice(0, 40)}") is empty`);
@@ -1579,7 +1583,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                     const code = codeFromFailed(e.failed);
                     if (code) full += (full && !/\n$/.test(full) ? '\n\n' : '') + '```nexus-run\n' + code + '\n```';
                     else {
-                        notes.push('[NEXUS] Your last output was rejected (format error). Built-in tools such as python or browser do NOT exist here — never call them. To run code, write a ```nexus-run (or ```nexus-sh / ```nexus-search …) block in your normal answer text. Continue now.');
+                        notes.push('[NEXUS] Your last output was rejected (format error). Built-in tools such as python or browser do NOT exist here — never call them' + (mode === 'doc' || /```nexus-doc|nexus-doc/.test(full) ? ' (the web results are already in the message). Do not apologise or ask anything: write the complete ```nexus-doc JSON block for the user\'s request right now, then one short sentence.' : '. To run code, write a ```nexus-run (or ```nexus-sh / ```nexus-search …) block in your normal answer text. Continue now.'));
                         assistant.content = full;
                         continue;
                     }
