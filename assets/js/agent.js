@@ -10,66 +10,94 @@
 
     // ------------------------------------------------------------------ artifacts: build a runnable page
     // Reports errors / readiness to the parent page with postMessage (the frame is sandboxed: no access to Nexus).
+    // The preview runs in an opaque-origin sandbox where localStorage/sessionStorage throw: give apps an in-memory
+    // stand-in so they work (the downloaded file uses the real storage).
+    const STORAGE_SHIM = `(function(){function mk(){var M={};return{getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(M,k)?M[k]:null},setItem:function(k,v){M[String(k)]=String(v)},removeItem:function(k){delete M[String(k)]},clear:function(){M={}},key:function(i){return Object.keys(M)[i]||null},get length(){return Object.keys(M).length}}}['localStorage','sessionStorage'].forEach(function(n){try{window[n].getItem('__nx')}catch(e){try{Object.defineProperty(window,n,{configurable:true,value:mk()})}catch(_){}}});try{document.cookie}catch(e){try{Object.defineProperty(document,'cookie',{configurable:true,get:function(){return''},set:function(){}})}catch(_){}}})();`;
     function reporter(id) {
-        return `<script>window.__NX_ID=${json(id)};(function(){function send(type,msg){try{parent.postMessage({nexusArtifact:true,id:window.__NX_ID,type:type,msg:String(msg).slice(0,1500)},'*')}catch(e){}}
-window.addEventListener('error',function(e){var tg=e.target;if(tg&&tg!==window&&(tg.src||tg.href)){send('resource','Could not load '+(tg.src||tg.href));return}var m=e.message||'Error';if(e.lineno)m+=' (line '+e.lineno+(e.colno?':'+e.colno:'')+')';send('error',m)},true);
+        return `<script>${STORAGE_SHIM}window.__NX_ID=${json(id)};(function(){function send(type,msg){try{parent.postMessage({nexusArtifact:true,id:window.__NX_ID,type:type,msg:String(msg).slice(0,1500)},'*')}catch(e){}}window.__nxSend=send;
+window.addEventListener('error',function(e){var tg=e.target;if(tg&&tg!==window&&(tg.src||tg.href)){send('resource','Could not load '+(tg.src||tg.href));return}var m=e.message||'Error';if(m==='Script error.')m='Script error inside a library loaded from another site (no details). Check how you call that library, or load it with crossorigin="anonymous".';if(e.lineno)m+=' (line '+e.lineno+(e.colno?':'+e.colno:'')+')';if(e.error&&e.error.stack)m+='\n'+String(e.error.stack).split('\n').slice(1,4).join('\n');send('error',m)},true);
 window.addEventListener('unhandledrejection',function(e){var r=e.reason;send('error','Unhandled promise rejection: '+(r&&(r.message||r))||'')});
 var ce=console.error;console.error=function(){try{send('console',[].map.call(arguments,function(a){return a&&a.message?a.message:String(a)}).join(' '))}catch(_){}return ce.apply(console,arguments)};
 window.addEventListener('load',function(){setTimeout(function(){var b=document.body,r=document.getElementById('root');send('ready',JSON.stringify({text:b?(b.innerText||'').trim().length:0,els:b?b.getElementsByTagName('*').length:0,root:r?r.childElementCount:-1}))},1800)});})();<\/script>`;
     }
 
     const LIBS = {
-        react: ['https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js', 'https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js'],
         babel: 'https://cdn.jsdelivr.net/npm/@babel/standalone@7/babel.min.js',
-        tailwind: 'https://cdn.tailwindcss.com',
-        lucide: 'https://cdn.jsdelivr.net/npm/lucide-react@0.460.0/dist/umd/lucide-react.min.js',
-        recharts: ['https://cdn.jsdelivr.net/npm/prop-types@15.8.1/prop-types.min.js', 'https://cdn.jsdelivr.net/npm/recharts@2.15.0/umd/Recharts.min.js']
+        tailwind: 'https://cdn.tailwindcss.com'
     };
+    const ESM = 'https://esm.sh/';
+    const REACT_V = '18.3.1';
 
-    // Turn a React component file (imports + export default) into code that runs with the UMD globals.
-    function prepReact(src) {
-        const used = new Set();
-        let code = String(src || '');
-        code = code.replace(/^\s*import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?[ \t]*$/gm, (m, what, mod) => {
-            const named = what.match(/\{([\s\S]*)\}/);
-            const list = named ? named[1].replace(/\s+as\s+/g, ': ').replace(/\btype\s+\w+\s*,?/g, '') : '';
-            if (/^react(\/jsx-runtime)?$/.test(mod)) return list ? `const {${list}} = React;` : '';
-            if (/^react-dom(\/client)?$/.test(mod)) return list ? `const {${list}} = ReactDOM;` : '';
-            if (mod === 'lucide-react') { used.add('lucide'); return list ? `const {${list}} = (window.LucideReact || window.lucideReact || __nxIcons);` : ''; }
-            if (mod === 'recharts') { used.add('recharts'); return list ? `const {${list}} = (window.Recharts || __nxMissing('recharts'));` : ''; }
-            if (/\.(css|scss)$/.test(mod)) return '';
-            return list ? `const {${list}} = __nxMissing(${json(mod)});` : `const ${what.trim().replace(/^\*\s+as\s+/, '')} = __nxMissing(${json(mod)});`;
+    // Every bare import in a React app is served by esm.sh as an ES module with React kept external, so any npm
+    // package works and there is exactly one React. Module scripts are CORS-loaded, so errors keep their messages.
+    function moduleSpecifiers(src) {
+        const mods = new Set();
+        String(src || '').replace(/\b(?:import|export)\s+(?:[\w*{}\s,$]+?\s+from\s+)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g, (m, a, b) => { const x = a || b; if (x && !/^(\.|\/|https?:|data:|blob:)/.test(x)) mods.add(x); return m; });
+        return [...mods];
+    }
+    function importMap(mods) {
+        const imports = {
+            'react': `${ESM}react@${REACT_V}`, 'react/': `${ESM}react@${REACT_V}/`,
+            'react-dom': `${ESM}react-dom@${REACT_V}`, 'react-dom/': `${ESM}react-dom@${REACT_V}/`
+        };
+        const css = [];
+        mods.forEach(m => {
+            if (/^react(-dom)?(\/|$)/.test(m)) return;
+            if (/\.(css|scss|less)$/.test(m)) { css.push(`https://cdn.jsdelivr.net/npm/${m.replace(/\.(scss|less)$/, '.css')}`); return; }
+            imports[m] = `${ESM}${m}${m.includes('?') ? '&' : '?'}external=react,react-dom`;
         });
-        code = code.replace(/^\s*import\s+['"][^'"]+['"];?[ \t]*$/gm, '');
+        return { imports, css };
+    }
+    // Turn the component file into a module that mounts itself. Unknown lucide icon names fall back to a dot
+    // instead of breaking the whole app (models sometimes invent icon names).
+    function prepReact(src) {
+        let code = String(src || '');
+        code = code.replace(/^\s*import\s+['"][^'"]+\.(css|scss|less)['"];?[ \t]*$/gm, '');
+        code = code.replace(/^\s*import\s*\{([^}]*)\}\s*from\s*['"]lucide-react['"];?[ \t]*$/gm, (m, list) => {
+            const names = list.split(',').map(x => x.trim()).filter(Boolean).map(x => x.split(/\s+as\s+/));
+            return `import * as __lucide from 'lucide-react';\n` + names.map(([a, b]) => `const ${b || a} = __lucide[${json(a)}] || __lucide[${json(a.replace(/Icon$/, ''))}] || __nxIcon;`).join('\n');
+        });
         let name = null, m;
-        if ((m = code.match(/export\s+default\s+function\s*(\w+)?/))) {
-            name = m[1] || '__NxApp';
-            code = code.replace(/export\s+default\s+function\s*(\w+)?/, 'function ' + name);
+        if ((m = code.match(/export\s+default\s+(async\s+)?function\s*(\w+)?/))) {
+            name = m[2] || '__NxApp';
+            code = code.replace(/export\s+default\s+(async\s+)?function\s*(\w+)?/, 'function ' + name);
         } else if ((m = code.match(/export\s+default\s+class\s+(\w+)/))) { name = m[1]; code = code.replace(/export\s+default\s+class/, 'class'); }
         else if ((m = code.match(/export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/m))) { name = m[1]; code = code.replace(/export\s+default\s+[A-Za-z_$][\w$]*\s*;?\s*$/m, ''); }
         else if (/export\s+default\s+/.test(code)) { code = code.replace(/export\s+default\s+/, 'const __NxApp = '); name = '__NxApp'; }
-        code = code.replace(/^\s*export\s+(?=(const|let|var|function|class|async)\b)/gm, '');
         if (!name) { const f = code.match(/(?:function|const|class)\s+(App)\b/); name = f ? f[1] : null; }
-        if (name) code += `\n;ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(${name}));`;
-        else code += `\n;throw new Error('No component found: add "export default function App() { ... }"');`;
-        return { code, used };
+        code += name
+            ? `\nimport { createRoot as __nxRoot } from 'react-dom/client';\nimport { createElement as __nxEl } from 'react';\n__nxRoot(document.getElementById('root')).render(__nxEl(${name}));`
+            : `\nthrow new Error('No component found: add "export default function App() { ... }"');`;
+        return { code };
+    }
+
+    // CDN scripts in hand-written pages get crossorigin, so their errors are reported with real messages.
+    function corsScripts(html) {
+        return html.replace(/<script\b([^>]*\bsrc=["']https:\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|esm\.sh|cdn\.tailwindcss\.com)[^"']*["'][^>]*)>/gi,
+            (m, attrs) => /crossorigin/i.test(attrs) ? m : `<script${attrs} crossorigin="anonymous">`);
     }
 
     function buildHtml(code, kind, id) {
         id = id || 'panel';
         if (kind === 'react') {
-            const { code: js, used } = prepReact(code);
-            const scripts = [LIBS.tailwind, ...LIBS.react, LIBS.babel]
-                .concat(used.has('lucide') ? [LIBS.lucide] : [], used.has('recharts') ? LIBS.recharts : []);
+            const { code: js } = prepReact(code);
+            const { imports, css } = importMap(moduleSpecifiers(js));
             return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${reporter(id)}
-${scripts.map(s => `<script src="${s}"><\/script>`).join('\n')}
+<script type="importmap">${JSON.stringify({ imports }).replace(/</g, '\\u003c')}<\/script>
+<script src="${LIBS.tailwind}"><\/script>
+<script src="${LIBS.babel}" crossorigin="anonymous"><\/script>
+${css.map(h => `<link rel="stylesheet" href="${h}">`).join('\n')}
 <style>html,body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}</style></head><body><div id="root"></div>
-<script>var __nxIcons=new Proxy({},{get:function(_,k){return function(p){p=p||{};var s=p.size||20;return React.createElement('svg',{width:s,height:s,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:2,className:p.className},React.createElement('circle',{cx:12,cy:12,r:9}))}}});
-function __nxMissing(m){console.warn('Module not available in preview: '+m);return new Proxy({},{get:function(){return function(){return null}}})}
-(function(){var src=${json(js)};try{if(!window.React||!window.ReactDOM||!window.Babel)throw new Error('Preview libraries could not be loaded (check the internet connection).');var out=Babel.transform(src,{presets:[['typescript',{isTSX:true,allExtensions:true}],['react',{}]],filename:'App.tsx'}).code;(0,eval)(out)}catch(e){var d=document.createElement('pre');d.style.cssText='color:#b00020;background:#fff0f0;margin:12px;padding:14px;border-radius:8px;white-space:pre-wrap;font:13px monospace';d.textContent=String(e&&e.message||e);document.body.appendChild(d);setTimeout(function(){throw e},0)}})();<\/script></body></html>`;
+<script>window.__nxIcon=function(p){p=p||{};var s=p.size||20;return null};
+(function(){var src=${json(js)};function fail(m){var d=document.createElement('pre');d.style.cssText='color:#b00020;background:#fff0f0;margin:12px;padding:14px;border-radius:8px;white-space:pre-wrap;font:13px monospace';d.textContent=m;document.body.appendChild(d)}
+try{if(!window.Babel)throw new Error('Preview libraries could not be loaded (check the internet connection).');
+var out=Babel.transform(src,{presets:[['typescript',{isTSX:true,allExtensions:true}],['react',{runtime:'automatic'}]],filename:'App.tsx',sourceType:'module'}).code;
+var s=document.createElement('script');s.type='module';s.textContent=out;
+s.onerror=function(){var m='A package could not be loaded from esm.sh: '+${json(moduleSpecifiers(js).filter(x => !/^react/.test(x)).join(', ') || 'none')}+'. Check the package names and their exports.';fail(m);window.__nxSend&&window.__nxSend('error',m)};
+document.body.appendChild(s)}catch(e){fail(String(e&&e.message||e));setTimeout(function(){throw e},0)}})();<\/script></body></html>`;
         }
         if (kind === 'svg') return `<!doctype html><html><head><meta charset="utf-8">${reporter(id)}</head><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff">${code}</body></html>`;
-        let html = String(code || '');
+        let html = corsScripts(String(code || ''));
         if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, h => h + reporter(id));
         else if (/<html[^>]*>/i.test(html)) html = html.replace(/<html[^>]*>/i, h => h + '<head>' + reporter(id) + '</head>');
         else html = reporter(id) + html;

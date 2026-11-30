@@ -180,13 +180,14 @@ IMAGES — you make them yourself with Python in YOUR TERMINAL. You HAVE a real 
 {"type":"pptx","title":"…","subtitle":"…","theme":"ocean","slides":[…]}
 \`\`\`
 - Common: "type": pptx|docx|pdf|xlsx; "title"; "subtitle"; "author" (only if the user gives one); "theme": midnight|ocean|sunset|forest|royal|minimal|coral|slate.
-- pptx → "slides" (8-14; first "title", last "closing"), each {"layout","title","notes"} plus: title/closing/section: subtitle | bullets: bullets (3-6) | two-column: left/right {heading, bullets} | stats: stats [{value,label,description}] | chart: chart {type: bar|line|pie|doughnut, labels, series [{name, values}]} | table: table {headers, rows} | timeline: steps [{label,title,text}] | quote: quote, author. No images. Vary layouts; realistic data.
-- docx/pdf → "summary" + "sections": [{"heading","level":1|2,"paragraphs":[…],"bullets"?,"numbered"?,"table"?:{"headers","rows","caption"},"quote"?,"callout"?}] — rich real content (reports 7-12 sections, 2-4 paragraphs each). **bold** allowed.
+- pptx → "slides" (8-14; first "title", last "closing"), each {"layout","title","notes"} plus: title/closing/section: subtitle (closing may list 3-4 key points as "- " lines in subtitle) | agenda: layout "section" + bullets | bullets: bullets (3-6, "**Label:** text" style reads best) | two-column: left/right {heading, bullets} | stats: stats (3-6) [{value,label,description}] | chart: chart {type: bar|line|pie|doughnut, labels, series [{name, values}]} + "takeaway" (one sentence: what the chart shows) | table: table {headers, rows} + "takeaway" | timeline: steps [{label,title,text}] | quote: quote, author. IMAGES: the title slide and up to 3 bullets/two-column slides may have "image": "short ENGLISH photo prompt (subject, setting, style, lighting — no text, no logos)"; never on chart/table/stats slides. Vary layouts; speaker notes 2-3 sentences.
+- docx/pdf → "summary" + optional "coverImage": "english photo prompt" + "sections": [{"heading","level":1|2,"paragraphs":[…],"bullets"?,"numbered"?,"table"?:{"headers","rows","caption"},"chart"?:{"type","title","labels","series"},"quote"?:{"quote","author"},"callout"?,"image"?: "english prompt (max 2 sections)"}] — rich real content (reports 7-12 sections, 2-4 substantial paragraphs each, at least one table and one chart when the topic has numbers). **bold** allowed.
+- ACCURACY (very important): every number, date, price, law and name must be TRUE. Use the WEB SEARCH RESULTS in the message when given and prefer the newest figures (it is ${new Date().getFullYear()}); never invent statistics — if you are not sure of a figure, leave it out or mark it "tahmini"/"estimate" with the year. Add top-level "sources": [{"title","url"}] listing ONLY web results you actually used (never made-up URLs); omit it for personal documents (CV, letter, petition, invitation).
 - xlsx → "currency": ${localCurrency()} unless implied otherwise; "sheets": [{"name","title","description","columns":[{"header","type": text|number|currency|percent|date,"formula"?: "=C{r}-D{r}"}],"rows":[[…]],"totals":bool}]. Plain JSON numbers, percents as fractions, dates YYYY-MM-DD, {r} = current row. 10-30 realistic rows if no data given.
 - slides → pptx; data/tables/budgets → xlsx; PDF only when asked; else docx. To change a file, output the complete updated block.`);
         else parts.push('DOCUMENTS — for a presentation, Word/PDF document or Excel file, reply with a ```nexus-doc JSON block (the app builds the real file); never paste file content as plain text.');
         parts.push(`CODE — complete, runnable code (no "..." placeholders), file name as a heading above each file.${wantApp ? `
-- Anything the user wants to SEE or USE (website, landing page, game, calculator, dashboard, UI, small tool) → \`\`\`nexus-app html or \`\`\`nexus-app react: a live app in a side panel. It does NOT end your message: add 1-2 sentences after it. html: one self-contained document (inline CSS/JS; CDN libs from cdn.jsdelivr.net ok). react: ONE file with \`export default function App()\`; hooks, Tailwind, lucide-react and recharts available, no other imports. No localStorage/cookies. Polished, responsive, real content, working interactions. It is auto-tested; on "[NEXUS APP TEST]" errors output the COMPLETE fixed block. For changes output the complete updated app.` : `
+- Anything the user wants to SEE or USE (website, landing page, game, calculator, dashboard, UI, small tool) → \`\`\`nexus-app html or \`\`\`nexus-app react: a live app in a side panel. It does NOT end your message: add 1-2 sentences after it. html: one self-contained document (inline CSS/JS; CDN libs from cdn.jsdelivr.net ok). react (preferred for interactive apps): ONE file with \`export default function App()\`; Tailwind classes work; you may import ANY npm package by name (served automatically from esm.sh with one shared React): recharts, lucide-react, framer-motion, date-fns, zustand, react-router-dom (use MemoryRouter), three/@react-three/fiber, chart.js/react-chartjs-2, papaparse, uuid… localStorage works (save the user's data so it survives reloads). QUALITY BAR — build it like a finished product a designer would ship: clear header, cards with spacing and soft shadows, consistent color palette, responsive (mobile first), empty states, form validation with friendly messages, edit/delete where it makes sense, sample data so it never looks empty, UI text in the user's language, no lorem ipsum, no TODOs, no placeholder functions. Guard every array/object access (data?.map) so nothing crashes. It is auto-tested in a sandbox; on "[NEXUS APP TEST]" errors output the COMPLETE fixed block (never a partial diff). For changes output the complete updated app.` : `
 - Websites, games, dashboards, tools → a \`\`\`nexus-app html (or react) block: shown live in a side panel.`}
 
 DIAGRAMS & MATH — diagrams → \`\`\`mermaid; math → $…$ / $$…$$.`);
@@ -537,12 +538,58 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         frame.srcdoc = html; // sandboxed iframe without same-origin: the code cannot touch this site or its storage
         showModal('previewModal');
     }
+    // File name written above a code block ("### src/App.jsx", "**index.html**", "`style.css`:") → used for downloads and the project ZIP.
+    const FILE_NAME_RE = /(?:^|[\s`*_"'(:])((?:[\w.-]+\/)*[\w-][\w.-]*\.(?:[a-z0-9]{1,6}))(?=$|[\s`*_"'):,])/i;
+    function codeFileName(pre) {
+        const prev = pre.previousElementSibling;
+        if (!prev || !/^(H[1-6]|P|STRONG)$/.test(prev.tagName)) return '';
+        const txt = (prev.textContent || '').trim();
+        if (!txt || txt.length > 90) return '';
+        const m = txt.match(FILE_NAME_RE);
+        if (!m || /^(e\.g|i\.e|vs|etc)\./i.test(m[1]) || /^\d+\.\d+$/.test(m[1])) return '';
+        return m[1].replace(/^\.?\//, '');
+    }
+    // Minimal ZIP writer (stored, no compression) — enough for source code.
+    function makeZip(files) {
+        const enc = new TextEncoder(), crcT = makeZip.t || (makeZip.t = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
+        const crc = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+        const parts = [], central = []; let off = 0;
+        const d = new Date(), dt = ((d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate()) & 0xFFFF, tm = (d.getHours() << 11 | d.getMinutes() << 5 | (d.getSeconds() >> 1)) & 0xFFFF;
+        files.forEach(f => {
+            const name = enc.encode(f.name), data = enc.encode(f.text), c = crc(data);
+            const h = new DataView(new ArrayBuffer(30));
+            [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, tm, 2], [12, dt, 2], [14, c, 4], [18, data.length, 4], [22, data.length, 4], [26, name.length, 2], [28, 0, 2]].forEach(([o, v, n]) => n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+            const cd = new DataView(new ArrayBuffer(46));
+            [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, tm, 2], [14, dt, 2], [16, c, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, n]) => n === 4 ? cd.setUint32(o, v, true) : cd.setUint16(o, v, true));
+            parts.push(h, name, data); central.push(cd, name); off += 30 + name.length + data.length;
+        });
+        const cdSize = central.reduce((a, x) => a + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+        [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, cdSize, 4], [16, off, 4]].forEach(([o, v, n]) => n === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true));
+        return new Blob([...parts, ...central, e], { type: 'application/zip' });
+    }
+    function addZipBar(body) {
+        if (body.querySelector('.zip-bar')) return;
+        const files = [], seen = new Set();
+        body.querySelectorAll('pre > code').forEach(code => {
+            const pre = code.parentNode; if (pre.classList.contains('run-code')) return;
+            const name = pre.dataset.file; if (!name || seen.has(name)) return;
+            seen.add(name); files.push({ name, text: code.textContent });
+        });
+        if (files.length < 2) return;
+        const bar = document.createElement('div'); bar.className = 'zip-bar';
+        bar.innerHTML = `<span>${ico('download', 14)} ${esc(LANG.base === 'tr' ? `${files.length} dosyalık proje` : `${files.length}-file project`)}</span><button type="button" class="py-btn">${esc(LANG.base === 'tr' ? 'Projeyi ZIP olarak indir' : 'Download project as ZIP')}</button>`;
+        bar.querySelector('button').onclick = () => C.download(makeZip(files), (files.some(f => /package\.json$/.test(f.name)) ? 'nexus-proje' : 'nexus-kod') + '.zip');
+        const last = [...body.querySelectorAll('pre')].filter(p => p.dataset.file).pop();
+        (last && last.parentNode === body ? last : (last && last.closest('div') || body)).insertAdjacentElement('afterend', bar);
+    }
+
     function enhanceCode(container) {
         container.querySelectorAll('pre code').forEach(block => {
             const pre = block.parentNode;
             if (!pre.querySelector('.code-tools')) {
                 const lang = codeLang(block);
                 const code = block.textContent;
+                const fname = codeFileName(pre); if (fname) pre.dataset.file = fname;
                 const tools = document.createElement('div'); tools.className = 'code-tools';
                 const mk = (label, fn, html) => { const b = document.createElement('button'); b.className = 'copy-button'; b.type = 'button'; if (html) b.innerHTML = html; else b.textContent = label; b.onclick = fn; tools.appendChild(b); return b; };
                 const reactish = /^(jsx|tsx|javascript|js|typescript|ts)$/.test(lang) && /export\s+default/.test(code) && /<[A-Za-z][\s\S]*>/.test(code) && /react|useState|return\s*\(/.test(code);
@@ -555,7 +602,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                 }
                 if (code.split('\n').length > 1) mk('', () => {
                     const ext = CODE_EXT[lang] || 'txt';
-                    const name = ext === 'Dockerfile' ? 'Dockerfile' : 'nexus-code.' + ext;
+                    const name = fname ? fname.split('/').pop() : ext === 'Dockerfile' ? 'Dockerfile' : 'nexus-code.' + ext;
                     C.download(new Blob([block.textContent], { type: 'text/plain;charset=utf-8' }), name);
                 }, ico('download', 13)).title = t('download');
                 const copyBtn = mk(t('copy'), () => navigator.clipboard.writeText(block.textContent).then(() => { copyBtn.textContent = t('copied'); setTimeout(() => (copyBtn.textContent = t('copy')), 1800); }).catch(() => { copyBtn.textContent = t('error'); }));
@@ -626,6 +673,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                 body.appendChild(docCard(seg, index, opts.fresh));
             }
         });
+        if (opts.final) addZipBar(body);
     }
 
     function normCode(c) { return String(c || '').replace(/\s+/g, ' ').trim(); }
@@ -1177,6 +1225,26 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     }
     // Questions that clearly need fresh information are searched automatically, even without the search mode.
     const AUTO_SEARCH_RE = /(bugün|bugun|dün|şu an|şimdi|güncel|son dakika|son durum|haber|döviz|dolar|euro|sterlin|altın fiyat|gram altın|borsa|bist|hava durumu|hava nasıl|maç sonucu|maçı kaç|skor|puan durumu|seçim sonuç|kim kazandı|kaç tl|fiyatı ne|today|yesterday|tonight|right now|currently|latest|breaking|news|price of|exchange rate|stock price|weather|forecast|score|standings|who won|election result|heute|aktuell|nachrichten|wetter|aujourd|actualit|météo|hoy|noticias|clima|oggi|notizie|meteo|сегодня|новост|курс|погода|今日|ニュース|天気|오늘|뉴스|날씨|今天|新闻|天气|اليوم|أخبار|الطقس|bitcoin|btc|ethereum|kripto|crypto)/i;
+    // Presentations and reports about real-world topics are researched first so figures are current and sourced.
+    const RE_PERSONAL_DOC = /\b(cv|özgeçmiş|ozgecmis|resume|résumé|lebenslauf|dilekçe|dilekce|petition|mektup|letter|davetiye|invitation|tebrik|kartvizit|business card|niyet mektubu|cover letter|şiir|poem|hikaye|story|menü|menu)\b/i;
+    function needsDocResearch(text, mode, files) {
+        if (!text || (files && files.length) || text.length > 1500) return false;
+        if (!(mode === 'doc' || RE_DOC.test(text))) return false;
+        if (RE_PERSONAL_DOC.test(text)) return false;
+        // a short follow-up that edits a file already made in this chat does not need a new search
+        const lastDoc = messages.slice(0, -1).some(m => m.role === 'assistant' && /```nexus-doc/.test(m.content || ''));
+        if (lastDoc && text.length < 140 && !/(güncel|yeni veri|kaynak|araştır|latest|update the data|research)/i.test(text)) return false;
+        return mode === 'doc' || /(sunum|slayt|slide|presentation|deck|rapor|report|makale|article|essay|ödev|analiz|analysis)/i.test(text);
+    }
+    function docQuery(text) {
+        let q = text.replace(/\b(\d+\s*(slaytl[ıi]k|sayfal[ıi]k|slide|page)s?)\b/gi, ' ')
+            .replace(/(^|\s)(bir|bana|benim için|lütfen|please|hakkında|ile ilgili|konulu|about|on the topic of|için|a|an|the|mısın|misin|musun|müsün|can you|could you)(?=\s|$|[.!?,])/gi, ' ')
+            .replace(/\b(sunum|slayt|powerpoint|pptx|word|docx|pdf|excel|xlsx|rapor|report|belge|doküman|dokuman|document|makale|article|ödev|presentation|deck|slides?)(u|ı|i|yu|yı|su|sı|unu|ını)?\b/gi, ' ')
+            .replace(/(^|\s)(hazırla|hazirla|oluştur|olustur|yap|yaz|create|make|write|prepare|build|generate)(r|ar|ır|ın|sana|abilir misin|ar mısın|ır mısın|mısın|misin|s)?(?=\s|$|[.!?,])/gi, ' ')
+            .replace(/[.!?"“”]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (q.length < 3) q = text;
+        return (q.slice(0, 160) + ' ' + new Date().getFullYear() + ' güncel veriler istatistik').replace(/ güncel veriler istatistik$/, LANG.base === 'tr' ? ' güncel veriler istatistik' : ' latest data statistics');
+    }
     function needsAutoSearch(text) { return text.length < 500 && AUTO_SEARCH_RE.test(text); }
     // Turn a follow-up ("peki ya euro?") into a standalone search query using the conversation.
     async function searchQueryFor(text) {
@@ -1452,10 +1520,11 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         await ensureCompact(body);
         let extra = '';
         let sources = null;
-        const doSearch = !!text && mode !== 'image' && agentPerms().search !== false && (mode === 'search' || (!files.length && needsAutoSearch(text)));
+        const docSearch = needsDocResearch(text, mode, files);
+        const doSearch = !!text && mode !== 'image' && agentPerms().search !== false && (mode === 'search' || docSearch || (!files.length && needsAutoSearch(text)));
         if (doSearch) {
             body.innerHTML = `<div class="web-search-badge"><svg width="12" height="12"><use href="#icon-search"/></svg> ${esc(t('searching'))}</div>`;
-            const query = await searchQueryFor(text);
+            const query = docSearch && !(mode === 'search') ? docQuery(text) : await searchQueryFor(text);
             const results = await performWebSearch(query, mode === 'search');
             sources = results.map(r => ({ title: r.title, url: r.url, source: r.source }));
             if (results.length) {

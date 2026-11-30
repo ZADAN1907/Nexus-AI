@@ -304,6 +304,18 @@
         }
     };
 
+    // Same image engine the chat uses, for slides and Word reports: SD-Turbo on capable computers, free cloud FLUX on phones.
+    window.NexusAIImage = {
+        enabled: () => aiAllowed(),
+        light: isLightDevice,
+        async generate(prompt, w, h, seed, progress) {
+            let W = w, H = h;
+            if (await aiCanRun()) { const s = Math.min(1, 768 / Math.max(w, h)); W = Math.max(256, Math.round(w * s / 64) * 64); H = Math.max(256, Math.round(h * s / 64) * 64); }
+            const r = await RPC.ai_image({ prompt, width: W, height: H, seed: seed == null ? null : seed, init: null }, progress);
+            return r.result;
+        }
+    };
+
     let rpcChain = Promise.resolve();
     // video frames must stay in order; AI image jobs are queued inside the generator itself
     function handleRpc(msg) {

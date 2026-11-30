@@ -67,6 +67,12 @@
     const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
     const arr = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
     const str = v => (v == null ? '' : typeof v === 'string' ? v : typeof v === 'number' ? String(v) : (v.text || v.title || v.name || JSON.stringify(v)));
+    const NUMERIC = /^\s*[-+−]?\s*(?:[$€£₺¥%]\s*)?[\d.,]+\s*(?:%|‰|[kKmMbB]n?|bin|milyon|milyar|TL|TRY|USD|EUR|MW|GW|kWh|MWh|GWh|m²|m2|km|kg|ton|adet|yıl|ay|gün|x)?\s*$/;
+    const isNumeric = v => NUMERIC.test(String(v == null ? '' : v)) && /\d/.test(String(v));
+    function sourcesOf(spec) {
+        return arr(spec.sources || spec.references || spec.kaynaklar).map(x => typeof x === 'string' ? { title: x.replace(/^https?:\/\//, '').slice(0, 120), url: /^https?:\/\//.test(x) ? x : '' } : { title: str(x.title || x.name || x.url || ''), url: str(x.url || x.link || '') })
+            .filter(x => x.title || x.url).slice(0, 12);
+    }
     const stripMd = s => str(s).replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/(^|[^*])\*(?!\s)([^*]+?)\*(?!\*)/g, '$1$2').replace(/`([^`]+)`/g, '$1').trim();
     const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu;
     function slugFile(title, ext) {
@@ -247,7 +253,19 @@
         return job;
     }
     // Fetch an image as a data URL (for embedding in files).
+    const sniffMime = u8 => (u8[0] === 0x89 && u8[1] === 0x50 ? 'image/png' : u8[0] === 0xFF && u8[1] === 0xD8 ? 'image/jpeg' : u8[0] === 0x52 && u8[1] === 0x49 ? 'image/webp' : 'image/png');
+    const aiImagesOn = () => !!(window.NexusAIImage && window.NexusAIImage.enabled());
     async function fetchImageDataUrl(prompt, w, h, seed, onWait) {
+        if (aiImagesOn()) {
+            const buf = await window.NexusAIImage.generate(prompt, w, h, seed, t => { const m = /(\d+)\s*sn/.exec(String(t || '')); if (m && onWait) onWait(+m[1]); });
+            const u8 = new Uint8Array(buf);
+            let blob = new Blob([u8], { type: sniffMime(u8) });
+            if (blob.type === 'image/webp') {   // Word/PowerPoint want PNG or JPEG
+                const bmp = await createImageBitmap(blob); const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+                cv.getContext('2d').drawImage(bmp, 0, 0); blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+            }
+            return blobToDataUrl(blob);
+        }
         return blobToDataUrl(await generateImage(prompt, w, h, seed || randSeed(), onWait));
     }
     function imageSize(dataUrl) {
@@ -262,8 +280,10 @@
     // Collect image prompts from a spec, fetch them sequentially (the free tier is rate-limited).
     async function resolveImages(jobs, onProgress, max = 4) {
         const result = new Map();
-        if (!IMAGES_ENABLED) return result;   // no third-party image service: documents are built without pictures
-        const list = jobs.slice(0, max);
+        if (!IMAGES_ENABLED && !aiImagesOn()) return result;
+        // phones use the free cloud (one picture per ~45 s), so they only get the cover picture
+        const cap = window.NexusAIImage && window.NexusAIImage.light && window.NexusAIImage.light() ? 1 : max;
+        const list = jobs.slice(0, cap);
         for (let i = 0; i < list.length; i++) {
             const j = list[i];
             onProgress && onProgress('images', i + 1, list.length);
@@ -310,18 +330,22 @@
             slide.addShape(S.rect, { x: M, y: 0.55, w: 0.6, h: 0.07, fill: { color: T.accent } });
             slide.addText(t, { x: M, y: 0.68, w: opts.w || W - 2 * M, h: 0.95, fontFace: FONT, fontSize: t.length > 70 ? 22 : t.length > 45 ? 26 : 30, bold: true, color: T.text, valign: 'top', margin: 0, fit: 'shrink' });
         };
+        // pptxgenjs writes paragraph properties for every run, so a second run in a paragraph cancels a real bullet.
+        // The marker is therefore a coloured character of its own: every item looks the same, labels stay bold.
         const bulletRuns = (items, size, color) => {
             const runs = [];
-            arr(items).forEach(b => {
+            const list = arr(items);
+            list.forEach((b, k) => {
                 const s = stripMd(b);
                 const m = s.match(/^([^:]{2,42}):\s+(.+)$/);
-                const base = { bullet: { code: '25A0', indent: 22 }, paraSpaceAfter: Math.round(size * 0.55), color, fontSize: size, fontFace: FONT };
+                const last = k === list.length - 1;
+                const base = { color, fontSize: size, fontFace: FONT, paraSpaceAfter: Math.round(size * 0.6) };
+                runs.push({ text: '\u25A0  ', options: { ...base, color: k % 2 ? T.accent : T.primary, fontSize: Math.round(size * 0.7) } });
                 if (m) {
                     runs.push({ text: m[1] + ': ', options: { ...base, bold: true, color: T.dark ? T.text : T.primary } });
-                    runs.push({ text: m[2], options: { color, fontSize: size, fontFace: FONT, breakLine: true } });
-                } else runs.push({ text: s, options: { ...base, breakLine: true } });
+                    runs.push({ text: m[2], options: { ...base, breakLine: !last } });
+                } else runs.push({ text: s, options: { ...base, breakLine: !last } });
             });
-            if (runs.length) delete runs[runs.length - 1].options.breakLine;
             return runs;
         };
         const sizeFor = (items) => { const n = arr(items).reduce((a, b) => a + stripMd(b).length, 0); return n > 620 ? 13 : n > 470 ? 15 : n > 330 ? 17 : n > 200 ? 19 : 21; };
@@ -331,7 +355,37 @@
             return true;
         };
         const card = (slide, x, y, w, h) => slide.addShape(S.roundRect, { x, y, w, h, rectRadius: 0.12, fill: { color: T.surface }, line: { color: T.dark ? lighten(T.surface, 0.08) : lighten(T.primary, 0.85), width: 0.75 } });
+        const splitLabel = b => { const t = stripMd(b); const m = t.match(/^([^:]{2,48}):\s+(.+)$/) || t.match(/^(.{2,48}?)\s+[–—-]\s+(.+)$/); return m ? { label: m[1], text: m[2] } : { label: '', text: t }; };
+        // 2–6 short points → a grid of numbered cards
+        const cardGrid = (slide, items, box) => {
+            const list = arr(items).map(splitLabel);
+            const n = list.length, cols = n <= 3 ? n : n === 4 ? 2 : 3, rows = Math.ceil(n / cols), gap = 0.3;
+            const cw = (box.w - gap * (cols - 1)) / cols, rh = (box.h - gap * (rows - 1)) / rows;
+            list.forEach((it, k) => {
+                const x = box.x + (k % cols) * (cw + gap), y = box.y + Math.floor(k / cols) * (rh + gap);
+                card(slide, x, y, cw, rh);
+                const c = k % 2 ? T.accent : T.primary;
+                slide.addShape(S.rect, { x, y: y + 0.25, w: 0.08, h: Math.min(0.9, rh - 0.5), fill: { color: c }, line: { type: 'none' } });
+                slide.addText(String(k + 1).padStart(2, '0'), { x: x + 0.3, y: y + 0.18, w: 1.2, h: 0.5, fontFace: FONT, fontSize: 16, bold: true, color: c, margin: 0 });
+                const longest = Math.max(it.label.length * 1.4, it.text.length);
+                const fsz = rows > 1 ? (longest > 130 ? 13 : longest > 80 ? 14 : 16) : (longest > 170 ? 14 : longest > 100 ? 16 : 18);
+                if (it.label) {
+                    slide.addText(it.label, { x: x + 0.3, y: y + 0.68, w: cw - 0.55, h: 0.75, fontFace: FONT, fontSize: fsz + 3, bold: true, color: T.text, margin: 0, valign: 'top', fit: 'shrink' });
+                    slide.addText(it.text, { x: x + 0.3, y: y + 1.4, w: cw - 0.55, h: rh - 1.55, fontFace: FONT, fontSize: fsz, color: T.muted, margin: 0, valign: 'top', fit: 'shrink', paraSpaceAfter: 4 });
+                } else {
+                    slide.addText(it.text, { x: x + 0.3, y: y + 0.72, w: cw - 0.55, h: rh - 0.9, fontFace: FONT, fontSize: fsz + 1, color: T.text, margin: 0, valign: 'top', fit: 'shrink' });
+                }
+            });
+        };
+        const useCards = items => { const a = arr(items).map(stripMd); return a.length >= 2 && a.length <= 6 && a.every(x => x.length <= 190) && a.reduce((t, x) => t + x.length, 0) <= 720; };
+        const numericCol = (rows, c) => { const v = rows.map(r => r[c]).filter(x => x != null && String(x).trim() !== ''); return v.length && v.filter(isNumeric).length >= v.length * 0.7; };
 
+        const srcs = sourcesOf(spec);
+        if (srcs.length && !spec.slides.some(x => /^(sources|references)$/.test(String(x.layout || '')))) {
+            const lastIdx = spec.slides.length - 1, last = spec.slides[lastIdx];
+            const at = last && /^(closing|end|thanks)$/.test(String(last.layout || '').toLowerCase()) ? lastIdx : spec.slides.length;
+            spec.slides.splice(at, 0, { layout: 'sources', title: spec.sourcesTitle || (window.NexusI18n && window.NexusI18n.LANG.base === 'tr' ? 'Kaynaklar' : 'Sources') });
+        }
         spec.slides.forEach((s, i) => {
             const layout = String(s.layout || s.type || (i === 0 ? 'title' : 'bullets')).toLowerCase().replace(/[_\s]/g, '-');
             const isCover = ['title', 'cover', 'closing', 'end', 'thanks', 'section'].includes(layout);
@@ -354,10 +408,36 @@
                 slide.addShape(S.rect, { x: M + 0.1, y: 2.35, w: 1.0, h: 0.09, fill: { color: T.accent } });
                 const t = stripMd(s.title || spec.title);
                 slide.addText(t, { x: M + 0.1, y: 2.55, w: tw, h: 1.9, fontFace: FONT, fontSize: t.length > 60 ? 32 : t.length > 35 ? 38 : 46, bold: true, color: fg, valign: 'top', margin: 0, fit: 'shrink' });
-                const st = stripMd(s.subtitle || (layout === 'title' || layout === 'cover' ? spec.subtitle : '') || '');
-                if (st) slide.addText(st, { x: M + 0.1, y: 4.5, w: tw, h: 1.0, fontFace: FONT, fontSize: 18, color: sub, valign: 'top', margin: 0 });
+                let st = String(s.subtitle || (layout === 'title' || layout === 'cover' ? spec.subtitle : '') || '');
+                let pts = arr(s.bullets || s.points);
+                if (!pts.length && /\n\s*[-•*]\s+/.test(st)) { const parts = st.split(/\n/); pts = parts.filter(x => /^\s*[-•*]\s+/.test(x)).map(x => x.replace(/^\s*[-•*]\s+/, '')); st = parts.filter(x => !/^\s*[-•*]\s+/.test(x)).join(' ').replace(/:\s*$/, ''); }
+                st = stripMd(st);
+                if (st) slide.addText(st, { x: M + 0.1, y: 4.5, w: tw, h: pts.length ? 0.6 : 1.0, fontFace: FONT, fontSize: 18, color: sub, valign: 'top', margin: 0, fit: 'shrink' });
+                if (pts.length) {
+                    const list = pts.slice(0, 6).map(stripMd), y0 = st ? 5.15 : 4.6, rh = Math.min(0.42, (H - 0.6 - y0) / list.length);
+                    list.forEach((p2, k) => {
+                        slide.addShape(S.ellipse, { x: M + 0.12, y: y0 + k * rh + rh / 2 - 0.09, w: 0.18, h: 0.18, fill: { color: T.accent }, line: { type: 'none' } });
+                        slide.addText(p2, { x: M + 0.45, y: y0 + k * rh, w: tw - 0.4, h: rh, fontFace: FONT, fontSize: 15, color: fg, valign: 'middle', margin: 0, fit: 'shrink' });
+                    });
+                }
                 const meta = [spec.author, (layout === 'title' || layout === 'cover') ? new Date().toLocaleDateString(window.NexusI18n ? window.NexusI18n.LANG.tag : undefined, { year: 'numeric', month: 'long' }) : ''].filter(Boolean).join('  ·  ');
-                if (meta) slide.addText(meta, { x: M + 0.1, y: H - 1.0, w: tw, h: 0.4, fontFace: FONT, fontSize: 12, color: sub, margin: 0 });
+                if (meta && !pts.length) slide.addText(meta, { x: M + 0.1, y: H - 1.0, w: tw, h: 0.4, fontFace: FONT, fontSize: 12, color: sub, margin: 0 });
+                return;
+            }
+            if ((layout === 'section' || layout === 'agenda') && arr(s.bullets || s.items || s.points).length >= 2) {
+                slide.background = { color: T.bg };
+                const items = arr(s.bullets || s.items || s.points).slice(0, 8).map(stripMd);
+                slide.addShape(S.rect, { x: 0, y: 0, w: 4.4, h: H, fill: { color: T.dark ? T.surface : T.primary }, line: { type: 'none' } });
+                slide.addShape(S.rect, { x: M, y: 2.6, w: 0.9, h: 0.08, fill: { color: T.accent }, line: { type: 'none' } });
+                slide.addText(stripMd(s.title || 'Gündem'), { x: M, y: 2.8, w: 3.4, h: 1.6, fontFace: FONT, fontSize: 36, bold: true, color: T.dark ? T.text : 'FFFFFF', margin: 0, valign: 'top', fit: 'shrink' });
+                const rh = Math.min(0.78, (H - 1.4) / items.length);
+                const y0 = (H - rh * items.length) / 2;
+                items.forEach((it, k) => {
+                    const y = y0 + k * rh;
+                    slide.addText(String(k + 1).padStart(2, '0'), { x: 5.0, y, w: 0.9, h: rh, fontFace: FONT, fontSize: 22, bold: true, color: k % 2 ? T.accent : T.primary, valign: 'middle', margin: 0 });
+                    slide.addText(it, { x: 6.0, y, w: W - 6.0 - M, h: rh, fontFace: FONT, fontSize: items.length > 6 ? 18 : 21, color: T.text, valign: 'middle', margin: 0, fit: 'shrink' });
+                    if (k < items.length - 1) slide.addShape(S.line, { x: 5.0, y: y + rh, w: W - 5.0 - M, h: 0, line: { color: T.dark ? lighten(T.bg, 0.15) : 'E5E7EB', width: 0.75 } });
+                });
                 return;
             }
             if (layout === 'section') {
@@ -386,6 +466,18 @@
 
             title(slide, s.title || '');
             const top = 1.85, bottom = H - 0.75, ch = bottom - top;
+            if (layout === 'sources' || layout === 'references') {
+                const list = srcs.length ? srcs : arr(s.bullets).map(b => ({ title: stripMd(b), url: '' }));
+                const fs2 = list.length > 8 ? 12 : 14;
+                const runs = [];
+                list.forEach((x, k) => {
+                    runs.push({ text: `${k + 1}. `, options: { bold: true, color: T.primary, fontSize: fs2, fontFace: FONT } });
+                    runs.push({ text: x.title || x.url, options: { color: T.text, fontSize: fs2, fontFace: FONT, ...(x.url ? { hyperlink: { url: x.url } } : {}) } });
+                    runs.push({ text: x.url && x.title ? '  ' + x.url.replace(/^https?:\/\//, '').slice(0, 70) : '', options: { color: T.muted, fontSize: fs2 - 2, fontFace: FONT, breakLine: k < list.length - 1, paraSpaceAfter: 6 } });
+                });
+                slide.addText(runs, { x: M, y: top, w: W - 2 * M, h: ch, valign: 'top', margin: 0, fit: 'shrink' });
+                return;
+            }
 
             if (layout === 'two-column' || layout === 'two-columns' || layout === 'comparison' || layout === 'columns') {
                 const cols = [s.left || {}, s.right || {}];
@@ -397,21 +489,28 @@
                     slide.addShape(S.rect, { x: x, y: top, w: cw, h: 0.08, fill: { color: k ? T.accent : T.primary } });
                     slide.addText(stripMd(c.heading || c.title || ''), { x: x + 0.3, y: top + 0.25, w: cw - 0.6, h: 0.6, fontFace: FONT, fontSize: 20, bold: true, color: k ? T.accent : T.primary, margin: 0 });
                     const items = c.bullets || c.points || c.items || (c.text ? [c.text] : []);
-                    slide.addText(bulletRuns(items, Math.min(19, sizeFor(items)), T.text), { x: x + 0.3, y: top + 0.95, w: cw - 0.6, h: ch - 1.15, valign: 'top', margin: 0, fit: 'shrink' });
+                    const short = arr(items).reduce((a, b2) => a + stripMd(b2).length, 0) < 220;
+                    slide.addText(bulletRuns(items, short ? 20 : Math.min(19, sizeFor(items)), T.text), { x: x + 0.3, y: top + 0.95, w: cw - 0.6, h: ch - 1.15, valign: 'top', margin: 0, fit: 'shrink' });
                 });
                 return;
             }
             if (layout === 'stats' || layout === 'metrics' || layout === 'numbers' || layout === 'kpi') {
-                const st = arr(s.stats || s.metrics || s.items).slice(0, 4);
-                const n = Math.max(1, st.length), gap = 0.35, cw = (W - 2 * M - gap * (n - 1)) / n;
-                const ch2 = s.text || s.bullets ? 2.9 : 3.6;
+                const st = arr(s.stats || s.metrics || s.items).slice(0, 6);
+                const twoRows = st.length > 4;
+                const perRow = twoRows ? Math.ceil(st.length / 2) : Math.max(1, st.length);
+                const gap = 0.35, cw = (W - 2 * M - gap * (perRow - 1)) / perRow;
+                const ch2 = twoRows ? (ch - gap) / 2 : (s.text || s.bullets ? 2.9 : 3.6);
                 st.forEach((x, k) => {
-                    const cx = M + k * (cw + gap);
-                    card(slide, cx, top + 0.15, cw, ch2);
+                    const row = twoRows ? Math.floor(k / perRow) : 0, col = twoRows ? k % perRow : k;
+                    const rowN = twoRows ? (row ? st.length - perRow : perRow) : st.length;
+                    const off = (W - 2 * M - (rowN * cw + gap * (rowN - 1))) / 2;
+                    const cx = M + off + col * (cw + gap), cy = top + 0.1 + row * (ch2 + gap);
+                    card(slide, cx, cy, cw, ch2);
                     const val = stripMd(x.value != null ? x.value : x.number);
-                    slide.addText(val, { x: cx + 0.2, y: top + 0.45, w: cw - 0.4, h: 1.3, fontFace: FONT, fontSize: val.length > 7 ? 34 : 50, bold: true, color: k % 2 ? T.accent : T.primary, align: 'center', margin: 0, fit: 'shrink' });
-                    slide.addText(stripMd(x.label || x.title || ''), { x: cx + 0.2, y: top + 1.8, w: cw - 0.4, h: 0.6, fontFace: FONT, fontSize: 15, bold: true, color: T.text, align: 'center', margin: 0, valign: 'top' });
-                    if (x.description || x.text) slide.addText(stripMd(x.description || x.text), { x: cx + 0.2, y: top + 2.35, w: cw - 0.4, h: ch2 - 2.3, fontFace: FONT, fontSize: 12, color: T.muted, align: 'center', margin: 0, valign: 'top', fit: 'shrink' });
+                    const vh = twoRows ? 0.95 : 1.3;
+                    slide.addText(val, { x: cx + 0.2, y: cy + (twoRows ? 0.2 : 0.3), w: cw - 0.4, h: vh, fontFace: FONT, fontSize: twoRows ? (val.length > 7 ? 28 : 38) : (val.length > 7 ? 34 : 50), bold: true, color: k % 2 ? T.accent : T.primary, align: 'center', margin: 0, fit: 'shrink' });
+                    slide.addText(stripMd(x.label || x.title || ''), { x: cx + 0.2, y: cy + (twoRows ? 1.15 : 1.65), w: cw - 0.4, h: 0.5, fontFace: FONT, fontSize: 15, bold: true, color: T.text, align: 'center', margin: 0, valign: 'top', fit: 'shrink' });
+                    if (x.description || x.text) slide.addText(stripMd(x.description || x.text), { x: cx + 0.2, y: cy + (twoRows ? 1.6 : 2.2), w: cw - 0.4, h: ch2 - (twoRows ? 1.7 : 2.3), fontFace: FONT, fontSize: 12, color: T.muted, align: 'center', margin: 0, valign: 'top', fit: 'shrink' });
                 });
                 const extra = s.text ? [s.text] : s.bullets;
                 if (extra) slide.addText(bulletRuns(extra, 15, T.text), { x: M, y: top + ch2 + 0.45, w: W - 2 * M, h: bottom - (top + ch2 + 0.45), valign: 'top', margin: 0, fit: 'shrink' });
@@ -425,6 +524,7 @@
                 let series = arr(c.series || c.datasets);
                 if (!series.length && c.values) series = [{ name: s.title || '', values: c.values }];
                 const data = series.map(se => ({ name: stripMd(se.name || se.label || ''), labels, values: arr(se.values || se.data).map(v => Number(String(v).replace(/[^0-9.\-]/g, '')) || 0) }));
+                if (!s.bullets && !s.text && (s.takeaway || s.insight)) s.text = s.takeaway || s.insight;
                 const hasSide = s.bullets || s.text;
                 const cw = hasSide ? 7.9 : W - 2 * M;
                 const round = ct === 'pie' || ct === 'doughnut';
@@ -442,9 +542,11 @@
                 if (round) { opts.showPercent = true; opts.showValue = false; opts.dataLabelColor = 'FFFFFF'; opts.holeSize = 55; opts.dataBorder = { pt: 1, color: T.bg }; }
                 if (data.length && labels.length) slide.addChart(pptx.ChartType[ct], data, opts);
                 if (hasSide) {
-                    card(slide, M + cw + 0.3, top, W - 2 * M - cw - 0.3, ch);
-                    const items = s.bullets || [s.text];
-                    slide.addText(bulletRuns(items, Math.min(15, sizeFor(items)), T.text), { x: M + cw + 0.55, y: top + 0.3, w: W - 2 * M - cw - 0.8, h: ch - 0.6, valign: 'top', margin: 0, fit: 'shrink' });
+                    const sx = M + cw + 0.3, sw = W - 2 * M - cw - 0.3;
+                    card(slide, sx, top, sw, ch);
+                    slide.addShape(S.rect, { x: sx, y: top, w: sw, h: 0.08, fill: { color: T.accent }, line: { type: 'none' } });
+                    if (s.bullets) slide.addText(bulletRuns(s.bullets, Math.min(15, sizeFor(s.bullets)), T.text), { x: sx + 0.25, y: top + 0.35, w: sw - 0.5, h: ch - 0.6, valign: 'top', margin: 0, fit: 'shrink' });
+                    else slide.addText(stripMd(s.text), { x: sx + 0.25, y: top + 0.35, w: sw - 0.5, h: ch - 0.6, fontFace: FONT, fontSize: stripMd(s.text).length > 160 ? 16 : 20, bold: stripMd(s.text).length <= 160, color: T.text, valign: 'middle', margin: 0, fit: 'shrink' });
                 }
                 return;
             }
@@ -453,14 +555,23 @@
                 const headers = arr(tb.headers || tb.columns).map(stripMd);
                 const rows = arr(tb.rows).map(r => arr(r).map(stripMd));
                 const ncol = Math.max(headers.length, ...rows.map(r => r.length), 1);
-                const fs = rows.length > 9 || ncol > 6 ? 11 : rows.length > 6 ? 12 : 14;
+                const fs = rows.length > 9 || ncol > 6 ? 12 : rows.length > 6 ? 14 : 16;
+                const num = Array.from({ length: ncol }, (_, c) => c > 0 && numericCol(rows, c));
                 const body = [];
-                if (headers.length) body.push(headers.map(h => ({ text: h, options: { bold: true, color: T.dark ? T.bg : 'FFFFFF', fill: { color: T.primary }, fontSize: fs + 1 } })));
+                if (headers.length) body.push(headers.map((h, c) => ({ text: h, options: { bold: true, color: T.dark ? T.bg : 'FFFFFF', fill: { color: T.primary }, fontSize: fs, align: num[c] ? 'right' : 'left' } })));
                 rows.forEach((r, k) => {
-                    const row = []; for (let c = 0; c < ncol; c++) row.push({ text: r[c] || '', options: { color: T.text, fill: { color: k % 2 ? T.bg : T.surface }, fontSize: fs, bold: c === 0 } });
+                    const row = []; for (let c = 0; c < ncol; c++) row.push({ text: r[c] || '', options: { color: T.text, fill: { color: k % 2 ? T.bg : T.surface }, fontSize: fs, bold: c === 0, align: num[c] ? 'right' : 'left' } });
                     body.push(row);
                 });
-                slide.addTable(body, { x: M, y: top, w: W - 2 * M, fontFace: FONT, border: { type: 'solid', pt: 0.5, color: T.dark ? lighten(T.bg, 0.18) : 'E2E8F0' }, valign: 'middle', margin: 0.08, autoPage: false, rowH: Math.min(0.55, ch / Math.max(1, body.length)) });
+                const note = stripMd(s.takeaway || s.insight || tb.caption || '');
+                const avail = ch - (note ? 0.75 : 0);
+                const rowH = Math.max(0.36, Math.min(0.72, avail / Math.max(1, body.length)));
+                slide.addTable(body, { x: M, y: top, w: W - 2 * M, fontFace: FONT, border: { type: 'solid', pt: 0.5, color: T.dark ? lighten(T.bg, 0.18) : 'E2E8F0' }, valign: 'middle', margin: [0.06, 0.14, 0.06, 0.14], autoPage: false, rowH });
+                if (note) {
+                    const ty = Math.min(bottom - 0.55, top + rowH * body.length + 0.2);
+                    slide.addShape(S.rect, { x: M, y: ty, w: 0.07, h: 0.45, fill: { color: T.accent }, line: { type: 'none' } });
+                    slide.addText(note, { x: M + 0.2, y: ty, w: W - 2 * M - 0.2, h: 0.45, fontFace: FONT, fontSize: 14, italic: !s.takeaway && !s.insight, bold: !!(s.takeaway || s.insight), color: T.dark ? T.text : T.muted, valign: 'middle', margin: 0, fit: 'shrink' });
+                }
                 return;
             }
             if (layout === 'timeline' || layout === 'process' || layout === 'steps' || layout === 'roadmap') {
@@ -483,11 +594,15 @@
             const hasImg = imgs.has(i);
             if (hasImg) addImg(slide, i, { x: W * 0.56, y: 0.07, w: W * 0.44, h: H - 0.07 });
             const tw = hasImg ? W * 0.56 - M - 0.4 : W - 2 * M;
-            if (s.text && s.bullets) {
-                slide.addText(stripMd(s.text), { x: M, y: top - 0.05, w: tw, h: 0.8, fontFace: FONT, fontSize: 16, color: T.muted, margin: 0, valign: 'top', fit: 'shrink' });
-                slide.addText(bulletRuns(s.bullets, sizeFor(s.bullets), T.text), { x: M, y: top + 0.8, w: tw, h: ch - 0.8, valign: 'top', margin: 0, fit: 'shrink' });
-            } else {
-                slide.addText(bulletRuns(items, sizeFor(items), T.text), { x: M, y: top, w: tw, h: ch, valign: 'top', margin: 0, fit: 'shrink' });
+            const lead = s.text && s.bullets ? stripMd(s.text) : '';
+            const list = s.text && s.bullets ? s.bullets : items;
+            const y1 = lead ? top + 0.85 : top;
+            if (lead) slide.addText(lead, { x: M, y: top - 0.05, w: tw, h: 0.8, fontFace: FONT, fontSize: 17, color: T.muted, margin: 0, valign: 'top', fit: 'shrink' });
+            if (!hasImg && useCards(list)) cardGrid(slide, list, { x: M, y: y1 + 0.05, w: tw, h: bottom - y1 - 0.1 });
+            else {
+                const sz = Math.min(hasImg ? 20 : 24, sizeFor(list) + 2);
+                const few = arr(list).reduce((a, b) => a + stripMd(b).length, 0) < 260;
+                slide.addText(bulletRuns(list, sz, T.text), { x: M, y: y1, w: tw, h: bottom - y1, valign: few ? 'middle' : 'top', margin: 0, fit: 'shrink', lineSpacingMultiple: 1.1 });
             }
         });
 
@@ -505,6 +620,55 @@
     function dateLine(spec) {
         const tag = window.NexusI18n ? window.NexusI18n.LANG.tag : undefined;
         return [spec.author, spec.date || new Date().toLocaleDateString(tag, { year: 'numeric', month: 'long', day: 'numeric' })].filter(Boolean).join('  ·  ');
+    }
+
+    // Draws a clean bar / line / pie / doughnut chart on a canvas and returns a PNG data URL (used in Word reports).
+    function chartPng(c, T) {
+        const W = 1400, H = 720, P = { l: 110, r: 40, t: 40, b: 120 };
+        const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        const g = cv.getContext('2d');
+        g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+        const font = (sz, b) => `${b ? '600 ' : ''}${sz}px Calibri, Carlito, "Segoe UI", Arial, sans-serif`;
+        const colors = [T.docPrimary, T.docAccent, ...EXTRA_CHART].map(h => '#' + h);
+        const labels = arr(c.labels || c.categories).map(stripMd);
+        let series = arr(c.series || c.datasets);
+        if (!series.length && c.values) series = [{ name: '', values: c.values }];
+        series = series.map(se => ({ name: stripMd(se.name || se.label || ''), values: arr(se.values || se.data).map(v => Number(String(v).replace(/[^0-9.\-]/g, '')) || 0) }));
+        const type = String(c.type || 'bar').toLowerCase();
+        const fmt = v => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.abs(v) >= 1e4 ? (v / 1e3).toFixed(0) + 'k' : (Math.round(v * 100) / 100).toLocaleString();
+        if (type === 'pie' || type === 'doughnut' || type === 'donut') {
+            const vals = (series[0] || { values: [] }).values, tot = vals.reduce((a, b) => a + Math.max(0, b), 0) || 1;
+            const cx = 420, cy = H / 2, r = 290; let a0 = -Math.PI / 2;
+            vals.forEach((v, i) => { const a1 = a0 + Math.max(0, v) / tot * Math.PI * 2; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, r, a0, a1); g.closePath(); g.fillStyle = colors[i % colors.length]; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke(); a0 = a1; });
+            if (type !== 'pie') { g.beginPath(); g.arc(cx, cy, r * 0.55, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill(); }
+            labels.forEach((l, i) => { const y = 120 + i * 58; g.fillStyle = colors[i % colors.length]; g.fillRect(820, y - 18, 26, 26); g.fillStyle = '#1f2937'; g.font = font(28); g.fillText(`${l}  —  ${Math.round(Math.max(0, vals[i] || 0) / tot * 100)}%`, 862, y + 3); });
+            return cv.toDataURL('image/png');
+        }
+        const all = series.flatMap(x => x.values); const max = Math.max(0, ...all), min = Math.min(0, ...all);
+        const step = (() => { const raw = (max - min) / 5 || 1, p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p; return (n > 5 ? 10 : n > 2 ? 5 : n > 1 ? 2 : 1) * p; })();
+        const top = Math.ceil(max / step) * step || step, bot = Math.floor(min / step) * step;
+        const ph = H - P.t - P.b, pw = W - P.l - P.r, y = v => P.t + ph * (top - v) / (top - bot);
+        g.font = font(24); g.textAlign = 'right'; g.textBaseline = 'middle';
+        for (let v = bot; v <= top + 1e-9; v += step) { g.strokeStyle = '#e5e7eb'; g.lineWidth = 2; g.beginPath(); g.moveTo(P.l, y(v)); g.lineTo(W - P.r, y(v)); g.stroke(); g.fillStyle = '#6b7280'; g.fillText(fmt(v), P.l - 14, y(v)); }
+        const n = Math.max(1, labels.length), slot = pw / n;
+        g.textAlign = 'center'; g.textBaseline = 'top'; g.fillStyle = '#374151'; g.font = font(n > 8 ? 20 : 24);
+        labels.forEach((l, i) => g.fillText(l.length > 16 ? l.slice(0, 15) + '…' : l, P.l + slot * (i + 0.5), H - P.b + 14));
+        if (type === 'line' || type === 'area') {
+            series.forEach((se, k) => {
+                g.strokeStyle = colors[k % colors.length]; g.lineWidth = 6; g.beginPath();
+                se.values.forEach((v, i) => { const X = P.l + slot * (i + 0.5); i ? g.lineTo(X, y(v)) : g.moveTo(X, y(v)); }); g.stroke();
+                se.values.forEach((v, i) => { const X = P.l + slot * (i + 0.5); g.beginPath(); g.arc(X, y(v), 9, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 5; g.stroke(); });
+            });
+        } else {
+            const bw = Math.min(110, slot * 0.7 / Math.max(1, series.length));
+            series.forEach((se, k) => se.values.forEach((v, i) => {
+                const X = P.l + slot * (i + 0.5) - bw * series.length / 2 + k * bw;
+                g.fillStyle = colors[k % colors.length]; g.fillRect(X + 3, Math.min(y(v), y(0)), bw - 6, Math.abs(y(v) - y(0)));
+                if (series.length === 1 && n <= 12) { g.fillStyle = '#111827'; g.font = font(22, true); g.textBaseline = 'bottom'; g.fillText(fmt(v), X + bw / 2, Math.min(y(v), y(0)) - 6); g.textBaseline = 'top'; }
+            }));
+        }
+        if (series.length > 1) { g.textAlign = 'left'; g.font = font(24); let lx = P.l; series.forEach((se, k) => { g.fillStyle = colors[k % colors.length]; g.fillRect(lx, H - 44, 24, 24); g.fillStyle = '#374151'; g.textBaseline = 'middle'; g.fillText(se.name, lx + 34, H - 32); lx += 60 + g.measureText(se.name).width; }); }
+        return cv.toDataURL('image/png');
     }
 
     async function buildDocx(spec, onProgress) {
@@ -553,20 +717,33 @@
                 const rows = arr(s.table.rows).map(r => arr(r));
                 const ncol = Math.max(headers.length, ...rows.map(r => r.length), 1);
                 const colW = Math.floor(CW / ncol);
-                const mk = (txt, head, zebra) => new D.TableCell({
+                const numC = Array.from({ length: ncol }, (_, c) => { if (!c) return false; const v = rows.map(r => r[c]).filter(x => x != null && String(x).trim() !== ''); return v.length && v.filter(isNumeric).length >= v.length * 0.7; });
+                const mk = (txt, head, zebra, c, bold) => new D.TableCell({
                     width: { size: colW, type: D.WidthType.DXA }, borders: cellBorders,
                     shading: head ? { fill: T.docPrimary, type: D.ShadingType.CLEAR, color: 'auto' } : zebra ? { fill: 'F8FAFC', type: D.ShadingType.CLEAR, color: 'auto' } : undefined,
                     margins: { top: 80, bottom: 80, left: 120, right: 120 },
-                    children: [new D.Paragraph({ children: head ? [new D.TextRun({ text: stripMd(txt), bold: true, color: 'FFFFFF', size: 20 })] : runs(txt, { size: 20 }) })]
+                    children: [new D.Paragraph({ alignment: numC[c] ? D.AlignmentType.RIGHT : D.AlignmentType.LEFT, children: head ? [new D.TextRun({ text: stripMd(txt), bold: true, color: 'FFFFFF', size: 20 })] : runs(txt, { size: 20, bold }) })]
                 });
                 const trs = [];
-                if (headers.length) trs.push(new D.TableRow({ tableHeader: true, children: Array.from({ length: ncol }, (_, c) => mk(headers[c] || '', true)) }));
-                rows.forEach((r, k) => trs.push(new D.TableRow({ children: Array.from({ length: ncol }, (_, c) => mk(str(r[c]), false, k % 2 === 1)) })));
+                if (headers.length) trs.push(new D.TableRow({ tableHeader: true, children: Array.from({ length: ncol }, (_, c) => mk(headers[c] || '', true, false, c)) }));
+                rows.forEach((r, k) => { const tot = /^(toplam|total|genel toplam|grand total|sum)\b/i.test(stripMd(str(r[0]))); trs.push(new D.TableRow({ children: Array.from({ length: ncol }, (_, c) => mk(str(r[c]), false, k % 2 === 1, c, tot)) })); });
                 children.push(new D.Table({ width: { size: CW, type: D.WidthType.DXA }, columnWidths: Array(ncol).fill(colW), rows: trs }));
                 if (s.table.caption) children.push(new D.Paragraph({ spacing: { before: 80, after: 200 }, children: [new D.TextRun({ text: stripMd(s.table.caption), italics: true, size: 18, color: '6B7280' })] }));
                 else children.push(new D.Paragraph({ spacing: { after: 120 }, children: [] }));
             }
-            if (s.quote) children.push(new D.Paragraph({ spacing: { before: 200, after: 200, line: 320 }, indent: { left: 360 }, border: { left: { style: D.BorderStyle.SINGLE, size: 24, color: T.docAccent, space: 14 } }, children: [...runs(s.quote, { italics: true, color: '374151', size: 24 }), ...(s.quoteAuthor || s.author ? [new D.TextRun({ text: '  — ' + stripMd(s.quoteAuthor || s.author), color: '6B7280', size: 20 })] : [])] }));
+            if (s.chart && typeof s.chart === 'object') {
+                try {
+                    const d = chartPng(s.chart, T);
+                    children.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 160, after: 60 }, keepNext: true, children: [new D.ImageRun({ type: 'png', data: dataUrlToBytes(d), transformation: { width: 600, height: 309 } })] }));
+                    const cap = stripMd(s.chart.title || s.chart.caption || '');
+                    if (cap) children.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 220 }, children: [new D.TextRun({ text: cap, italics: true, size: 18, color: '6B7280' })] }));
+                } catch (e) { /* chart skipped */ }
+            }
+            if (s.quote) {
+                const qt = typeof s.quote === 'object' ? (s.quote.quote || s.quote.text || '') : s.quote;
+                const qa = (typeof s.quote === 'object' && (s.quote.author || s.quote.by)) || s.quoteAuthor || s.author;
+                children.push(new D.Paragraph({ spacing: { before: 200, after: 200, line: 320 }, indent: { left: 360 }, border: { left: { style: D.BorderStyle.SINGLE, size: 24, color: T.docAccent, space: 14 } }, children: [...runs(qt, { italics: true, color: '374151', size: 24 }), ...(qa ? [new D.TextRun({ text: '  — ' + stripMd(qa), color: '6B7280', size: 20 })] : [])] }));
+            }
             if (s.callout || s.note || s.tip) children.push(new D.Paragraph({ spacing: { before: 160, after: 200, line: 300 }, shading: { type: D.ShadingType.CLEAR, fill: T.tint, color: 'auto' }, border: { left: { style: D.BorderStyle.SINGLE, size: 24, color: T.docPrimary, space: 10 } }, indent: { left: 200, right: 200 }, children: runs(s.callout || s.note || s.tip, { size: 21, color: '1F2937' }) }));
             if (imgs.has(i)) {
                 const d = imgs.get(i); const sz = await imageSize(d); const w = 560, h = Math.round(w * sz.h / sz.w);
@@ -575,6 +752,12 @@
             }
         }
 
+        const srcs = sourcesOf(spec);
+        if (srcs.length) {
+            children.push(new D.Paragraph({ heading: D.HeadingLevel.HEADING_1, children: [new D.TextRun({ text: window.NexusI18n && window.NexusI18n.LANG.base === 'tr' ? 'Kaynaklar' : 'Sources' })] }));
+            const srcInst = ++numInstance;
+            srcs.forEach(x => children.push(new D.Paragraph({ numbering: { reference: 'nx-numbers', level: 0, instance: srcInst }, spacing: { after: 80 }, children: x.url ? [new D.ExternalHyperlink({ link: x.url, children: [new D.TextRun({ text: x.title || x.url, style: 'Hyperlink', color: T.docPrimary, underline: {} })] }), ...(x.title ? [new D.TextRun({ text: '  ' + x.url.replace(/^https?:\/\//, '').slice(0, 80), size: 18, color: '9CA3AF' })] : [])] : [new D.TextRun({ text: x.title })] })));
+        }
         const doc = new D.Document({
             creator: spec.author || 'Nexus AI', title: spec.title, description: spec.subtitle || '',
             styles: {
@@ -647,11 +830,22 @@
                 const ncol = Math.max(headers.length, ...rows.map(r => r.length), 1);
                 const body = [];
                 if (headers.length) body.push(Array.from({ length: ncol }, (_, c) => ({ text: headers[c] || '', bold: true, color: '#FFFFFF', fontSize: 9.5 })));
-                rows.forEach(r => body.push(Array.from({ length: ncol }, (_, c) => ({ text: rich(r[c]), fontSize: 9.5 }))));
+                const numC = Array.from({ length: ncol }, (_, c) => { if (!c) return false; const v = rows.map(r => r[c]).filter(x => x != null && String(x).trim() !== ''); return v.length && v.filter(isNumeric).length >= v.length * 0.7; });
+                if (headers.length) body[0].forEach((h, c) => { if (numC[c]) h.alignment = 'right'; });
+                rows.forEach(r => { const tot = /^(toplam|total|genel toplam|grand total|sum)\b/i.test(stripMd(String(r[0] ?? ''))); body.push(Array.from({ length: ncol }, (_, c) => ({ text: rich(r[c]), fontSize: 9.5, bold: tot, alignment: numC[c] ? 'right' : 'left' }))); });
                 content.push({ table: { headerRows: headers.length ? 1 : 0, widths: Array(ncol).fill('*'), body, dontBreakRows: true }, layout: { fillColor: r => (r === 0 && headers.length ? P : (r % 2 === 0 ? '#F8FAFC' : null)), hLineColor: () => '#E5E7EB', vLineColor: () => '#E5E7EB', hLineWidth: () => 0.5, vLineWidth: () => 0.5, paddingLeft: () => 6, paddingRight: () => 6, paddingTop: () => 4, paddingBottom: () => 4 }, margin: [0, 4, 0, s.table.caption ? 4 : 12] });
                 if (s.table.caption) content.push({ text: clean(s.table.caption), italics: true, fontSize: 8.5, color: '#6B7280', margin: [0, 0, 0, 12] });
             }
-            if (s.quote) content.push({ table: { widths: ['*'], body: [[{ stack: [{ text: rich(s.quote), italics: true, fontSize: 12, color: '#374151' }, ...(s.quoteAuthor || s.author ? [{ text: '— ' + clean(s.quoteAuthor || s.author), fontSize: 9.5, color: '#6B7280', margin: [0, 4, 0, 0] }] : [])], margin: [12, 8, 8, 8] }]] }, layout: { hLineWidth: () => 0, vLineWidth: i => (i === 0 ? 3 : 0), vLineColor: () => A, fillColor: () => '#FAFAFB' }, margin: [0, 6, 0, 12] });
+            if (s.chart && typeof s.chart === 'object') {
+                try {
+                    content.push({ image: chartPng(s.chart, T), width: 483, alignment: 'center', margin: [0, 6, 0, 4] });
+                    const cap = stripMd(s.chart.title || s.chart.caption || '');
+                    if (cap) content.push({ text: clean(cap), alignment: 'center', italics: true, fontSize: 8.5, color: '#6B7280', margin: [0, 0, 0, 12] });
+                } catch (e) { /* chart skipped */ }
+            }
+            const qt = s.quote && typeof s.quote === 'object' ? (s.quote.quote || s.quote.text || '') : s.quote;
+            const qa = (s.quote && typeof s.quote === 'object' && (s.quote.author || s.quote.by)) || s.quoteAuthor || s.author;
+            if (qt) content.push({ table: { widths: ['*'], body: [[{ stack: [{ text: rich(qt), italics: true, fontSize: 12, color: '#374151' }, ...(qa ? [{ text: '— ' + clean(qa), fontSize: 9.5, color: '#6B7280', margin: [0, 4, 0, 0] }] : [])], margin: [12, 8, 8, 8] }]] }, layout: { hLineWidth: () => 0, vLineWidth: i => (i === 0 ? 3 : 0), vLineColor: () => A, fillColor: () => '#FAFAFB' }, margin: [0, 6, 0, 12] });
             if (s.callout || s.note || s.tip) content.push({ table: { widths: ['*'], body: [[{ text: rich(s.callout || s.note || s.tip), margin: [12, 8, 10, 8], color: '#1F2937' }]] }, layout: { hLineWidth: () => 0, vLineWidth: i => (i === 0 ? 3 : 0), vLineColor: () => P, fillColor: () => '#' + T.tint }, margin: [0, 6, 0, 12] });
             if (imgs.has(i)) {
                 content.push({ image: imgs.get(i), fit: [483, 300], alignment: 'center', margin: [0, 6, 0, s.caption ? 4 : 12] });
@@ -659,6 +853,11 @@
             }
         });
 
+        const srcList = sourcesOf(spec);
+        if (srcList.length) {
+            content.push({ text: window.NexusI18n && window.NexusI18n.LANG.base === 'tr' ? 'Kaynaklar' : 'Sources', style: 'h1' });
+            content.push({ ol: srcList.map(x => x.url ? { text: [{ text: clean(x.title || x.url), link: x.url, color: P, decoration: 'underline' }, ...(x.title ? [{ text: '  ' + x.url.replace(/^https?:\/\//, '').slice(0, 80), fontSize: 8.5, color: '#9CA3AF' }] : [])] } : { text: clean(x.title) }), style: 'list', markerColor: P });
+        }
         const titleShort = clean(stripMd(spec.title)).slice(0, 80);
         const dd = {
             pageSize: 'A4', pageMargins: [56, 70, 56, 60],

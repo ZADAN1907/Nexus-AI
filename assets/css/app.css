@@ -1746,3 +1746,8 @@ svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
 /* fewer moving parts for people who ask for it, and nothing animates in a hidden tab */
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 .page-hidden *, .page-hidden *::before, .page-hidden *::after { animation-play-state: paused !important; }
+
+/* v5.7 — project ZIP bar under multi-file code answers */
+.zip-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; padding: 9px 12px; border: 1px solid var(--border2); border-radius: 10px; background: var(--surface2); font-size: 13px; color: var(--text2); }
+.zip-bar span { display: inline-flex; align-items: center; gap: 6px; }
+.zip-bar .py-btn { font-size: 13px; padding: 5px 12px; }
