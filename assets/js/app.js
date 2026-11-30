@@ -1535,6 +1535,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             if (results.length) {
                 extra += `\n\n[REAL-TIME WEB SEARCH RESULTS for "${query}" — retrieved ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC. Items marked LIVE are live data feeds; prefer them for numbers.]\n` + results.map((r, i) =>
                     `[${i + 1}]${r.source === 'Live data' ? ' LIVE' : ''} ${r.title} (${r.url})${r.snippet ? '\n' + r.snippet : ''}${r.fullText ? '\nPAGE CONTENT:\n' + r.fullText : ''}`).join('\n\n---\n\n');
+                if (docSearch) extra += '\n\n[These web results are RESEARCH MATERIAL for the file. Do not answer in plain text: put the facts into the ```nexus-doc JSON block (and list the results you used in "sources").]';
             }
             body.innerHTML = sourcesHtml(sources) + `<span class="reasoning-note">${esc(t('thinking'))}</span>`;
         }
@@ -1638,6 +1639,14 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                     notes.push('[NEXUS] There is NO ' + (mode === 'video' ? 'video' : 'picture') + ' file yet: you did not run code that saved one (or it failed). Never say it is ready before a run result lists the file. Write the complete ```nexus-run Python script now (from nexus import *; ' + (mode === 'video' ? 'ai_images + slideshow' : 'ai_image + stack/text + save(img, "name.png")') + ') and end your message right after the block.');
                     fillAssistantBody(body, { ...assistant, content: full }, messages.length, { final: false });
                     continueNote();
+                    continue;
+                }
+                // document mode answered with plain text → turn that text into the real file (once)
+                if (docChecks < 1 && C && mode === 'doc' && !assistant.runs.length && full.trim().length > 150 && !splitBlocks(full, true).some(x => x.kind === 'doc')) {
+                    docChecks++;
+                    const prev = full; full = ''; assistant.content = '';
+                    notes.push(`[NEXUS] DOCUMENT MODE: you wrote the answer as plain text, but the user needs a real file and it was NOT shown. Turn it into ONE complete \`\`\`nexus-doc JSON block now — keep every fact, expand thin parts into full paragraphs, add a table/chart when there are numbers and "sources" from the web results — then one short sentence. Your text:\n${prev.slice(0, 20000)}`);
+                    body.innerHTML = sourcesHtml(sources) + `<span class="reasoning-note">${esc(t('reviewing'))}</span>`;
                     continue;
                 }
                 // finished: self-check of the newest document once
