@@ -773,6 +773,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         const s = String(live || '');
         let mm;
         if (/indiriliyor|Downloading/i.test(s) && (mm = /(\d+)%/.exec(s))) { sub = L.dl; pct = +mm[1]; }
+        else if ((mm = /Sırada… (\d+) sn/.exec(s))) sub = tr ? 'Ücretsiz bulut sırası: ' + mm[1] + ' sn' : 'Free cloud queue: ' + mm[1] + ' s';
         else if (/AI model/i.test(s)) sub = L.model;
         else if ((mm = /AI görsel (\d+)\/(\d+)/.exec(s))) { sub = (tr ? 'Sahne ' : 'Scene ') + mm[1] + '/' + mm[2]; pct = Math.round((+mm[1] - 1) / +mm[2] * 100); }
         else if ((mm = /(\d+)\/(\d+) kare/.exec(s))) { sub = L.frames; pct = Math.round(+mm[1] / +mm[2] * 100); }

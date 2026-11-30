@@ -150,9 +150,12 @@
     })());
 
     // Free cloud images (Pollinations, no key): the request goes from the visitor's own browser, so the anonymous
-    // limit (about one picture per 15 s) is per visitor, not shared by everyone. Requests are spaced and retried.
-    const POLL_GAP_MS = 15500;
+    // limit (Nov 2026: one picture per 45 s per IP) is per visitor, not shared by everyone. Requests are spaced,
+    // the wait survives a page reload, and a "free limit" answer is retried after the time the service names.
+    const POLL_GAP_MS = 46000;
     let pollLast = 0, pollChain = Promise.resolve();
+    try { pollLast = +localStorage.getItem('nexusPollLast') || 0; } catch (e) { }
+    const pollMark = t => { pollLast = t; try { localStorage.setItem('nexusPollLast', String(t)); } catch (e) { } };
     function pollinations(prompt, width, height, seed, progress) {
         const job = pollChain.then(async () => {
             const sc = Math.min(1, 1024 / Math.max(width, height)) * Math.max(1, 1024 / Math.max(width, height));
@@ -160,16 +163,22 @@
             const extra = Math.round(H * 0.07 / 16) * 16 || 16;     // a strip at the bottom holds the service's mark; cut off below
             const sd = seed == null ? Math.floor(Math.random() * 1e9) : seed;
             const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(String(prompt).slice(0, 900)) + `?width=${W}&height=${H + extra}&seed=${sd}&nologo=true&model=flux`;
-            for (let attempt = 0; attempt < 4; attempt++) {
+            for (let attempt = 0; attempt < 5; attempt++) {
                 let wait = pollLast + POLL_GAP_MS - Date.now();
                 while (wait > 0) { progress && progress('Sırada… ' + Math.ceil(wait / 1000) + ' sn'); await new Promise(r => setTimeout(r, Math.min(1000, wait))); wait = pollLast + POLL_GAP_MS - Date.now(); }
-                pollLast = Date.now();
+                pollMark(Date.now());
                 progress && progress('AI görsel oluşturuluyor…');
                 const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 90000);
                 let r;
-                try { r = await fetch(url, { signal: ctl.signal }); } catch (e) { clearTimeout(tm); if (attempt === 3) throw new Error('cloud image timed out'); continue; }
+                try { r = await fetch(url, { signal: ctl.signal }); } catch (e) { clearTimeout(tm); if (attempt === 4) throw new Error('cloud image timed out'); pollMark(Date.now() - POLL_GAP_MS + 3000); continue; }
                 clearTimeout(tm);
-                if (r.status === 429 || r.status >= 500) { pollLast = Date.now() + (r.status === 429 ? 5000 : 0); continue; }
+                if (r.status === 402 || r.status === 429) {   // free limit: wait exactly as long as the service asks
+                    const txt = await r.text().catch(() => '');
+                    const m = /retry after (\d+)\s*s/i.exec(txt);
+                    pollMark(Date.now() - POLL_GAP_MS + (m ? (+m[1] + 2) * 1000 : POLL_GAP_MS));
+                    continue;
+                }
+                if (r.status >= 500) { pollMark(Date.now() - POLL_GAP_MS + 5000); continue; }
                 if (!r.ok) throw new Error('cloud image HTTP ' + r.status);
                 const blob = await r.blob();
                 if (!/^image\//.test(blob.type || 'image/')) throw new Error('cloud image: not an image');
@@ -184,7 +193,7 @@
         pollChain = job.catch(() => { });
         return job;
     }
-    if (window.NexusModels) window.NexusModels.register({ id: 'image.pollinations', kind: 'image', name: 'Pollinations FLUX (telefon / zayıf cihaz)', caps: ['text2img'], runtime: 'server', provider: 'Pollinations', size: '—', license: 'Hizmet koşulları', repo: 'https://pollinations.ai', cost: 'Ücretsiz, anahtarsız; ziyaretçi başına yaklaşık 15 sn\'de 1 görsel', priority: 30 });
+    if (window.NexusModels) window.NexusModels.register({ id: 'image.pollinations', kind: 'image', name: 'Pollinations FLUX (telefon / zayıf cihaz)', caps: ['text2img'], runtime: 'server', provider: 'Pollinations', size: '—', license: 'Hizmet koşulları', repo: 'https://pollinations.ai', cost: 'Ücretsiz, anahtarsız; ziyaretçi başına 45 sn\'de 1 görsel', priority: 30 });
 
     const RPC = {
         async ai_supported() { return aiAllowed() && aiCanRun(); },
