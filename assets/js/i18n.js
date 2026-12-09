@@ -637,6 +637,9 @@
         ko: { vSettings: '음성', vFemale: '여성', vMale: '남성', vTest: '듣기', vTestText: '안녕하세요! 저는 넥서스입니다. 이 목소리는 기기에서 직접 만들어집니다.' }
     };
     Object.keys(V51).forEach(k => { if (STRINGS[k]) Object.assign(STRINGS[k], V51[k]); });
+    const V58 = { en: { tlEnhance: 'Improve my prompt before creating (images, documents, apps)' }, tr: { tlEnhance: 'Oluşturmadan önce isteğimi geliştir (görsel, belge, uygulama)' },
+        de: { tlEnhance: 'Prompt vor dem Erstellen verbessern' }, fr: { tlEnhance: 'Améliorer ma demande avant de créer' }, es: { tlEnhance: 'Mejorar mi petición antes de crear' } };
+    Object.keys(V58).forEach(k => { if (STRINGS[k]) Object.assign(STRINGS[k], V58[k]); });
 
 
     function detect() {

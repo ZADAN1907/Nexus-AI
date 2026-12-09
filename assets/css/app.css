@@ -1751,3 +1751,27 @@ svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
 .zip-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; padding: 9px 12px; border: 1px solid var(--border2); border-radius: 10px; background: var(--surface2); font-size: 13px; color: var(--text2); }
 .zip-bar span { display: inline-flex; align-items: center; gap: 6px; }
 .zip-bar .py-btn { font-size: 13px; padding: 5px 12px; }
+
+/* v5.8 — ChatGPT-style message actions, attachment previews, inline edit */
+.msg-actions { gap: 2px; margin-top: 4px; }
+.message.user:hover .msg-actions { opacity: 1; }
+.message.user .msg-actions { justify-content: flex-end; }
+.msg-action { padding: 6px; border: 0; border-radius: 8px; }
+.msg-action svg { width: 15px; height: 15px; }
+.msg-action.done { color: var(--text); }
+.user-attach { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-bottom: 8px; }
+.ua-img { display: block; max-width: 220px; max-height: 220px; width: auto; height: auto; border-radius: 12px; border: 1px solid var(--border2); object-fit: cover; cursor: zoom-in; background: var(--surface2); }
+.user-attach .ua-img:only-child { max-width: min(300px, 70vw); max-height: 300px; }
+.ua-file { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 10px; background: var(--surface3); border: 1px solid var(--border2); font-size: 12.5px; color: var(--text2); max-width: 260px; }
+.ua-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit-box { width: min(640px, 80vw); margin-left: auto; background: var(--surface2); border: 1px solid var(--border2); border-radius: 16px; padding: 10px; text-align: left; }
+.edit-box textarea { width: 100%; min-height: 64px; resize: vertical; background: transparent; color: var(--text); border: 0; outline: 0; font: inherit; font-size: 14.5px; line-height: 1.5; }
+.edit-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.edit-btns button { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 999px; cursor: pointer; border: 1px solid var(--border2); background: var(--surface3); color: var(--text); }
+.edit-btns .edit-send { background: var(--text); color: var(--bg); border-color: var(--text); }
+.enh-note { margin: 0 0 10px; font-size: 12.5px; color: var(--text3); }
+.enh-note summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; }
+.enh-note summary::-webkit-details-marker { display: none; }
+.enh-note[open] summary { margin-bottom: 6px; }
+.enh-note p { margin: 0; padding: 8px 12px; border-left: 2px solid var(--border2); color: var(--text2); white-space: pre-wrap; }
+.ref-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text3); margin: 0 0 8px; }

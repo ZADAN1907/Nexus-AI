@@ -220,7 +220,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     }
     const MODE_NOTE = {
         doc: 'DOCUMENT MODE is on: answer this request with ONE nexus-doc block (a real file), never with plain text. Pick the best format yourself: slides/presentation/sunum/deck → "pptx"; spreadsheet, table, budget, list of records, schedule, calculations → "xlsx"; if the user explicitly says PDF → "pdf"; anything else (report, essay, article, letter, petition, CV, proposal, plan, guide, contract, notes…) → "docx". If the user names a format, use it. Make the content complete, specific, well structured and professional. If the message is only a follow-up change, output the full updated document.',
-        visual: 'IMAGE MODE is on: create the picture(s) with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Görselini hazırlıyorum." — never mention code) — the picture only exists after the code has run, so never say it is ready before you see the run result. Default: the PURE AI picture — img = await ai_image("detailed English prompt", W, H); save(img, "name.png") — with NO text, titles, labels, cards or watermarks on it. Add text ONLY when the user explicitly asks for words on it (a title, slogan, name, date, price, caption, or a poster/flyer/banner/ad/invitation/thumbnail with text); then use stack()/text() with max_width and a dark glass card fill=(0,0,0,110) behind it, fully inside the image. Pure graphics (logos, icons, charts, patterns, infographics) → design kit only. Sizes: social post 1080x1080 / 1080x1350, banner or thumbnail 1280x720, poster 1080x1350. Text never overlaps (stack) and never overflows (max_width). Save PNG with save(img, "name.png"). If the user ATTACHED a picture and wants it changed/restyled/improved, work on that file: ai_edit(file, prompt, strength) / ai_upscale / remove_bg — not a new ai_image. If it fails, fix it and run again. Your final answer is 1–2 sentences about the picture — never mention or show code.',
+        visual: 'IMAGE MODE is on: create the picture(s) with ONE ```nexus-run Python script (from nexus import *). Start your reply with that block right away (at most one short sentence before it, e.g. "Görselini hazırlıyorum." — never mention code) — the picture only exists after the code has run, so never say it is ready before you see the run result. Default: the PURE AI picture — img = await ai_image("detailed English prompt", W, H); save(img, "name.png") — with NO text, titles, labels, cards or watermarks on it. Add text ONLY when the user explicitly asks for words on it (a title, slogan, name, date, price, caption, or a poster/flyer/banner/ad/invitation/thumbnail with text); then use stack()/text() with max_width and a dark glass card fill=(0,0,0,110) behind it, fully inside the image. Pure graphics (logos, icons, charts, patterns, infographics) → design kit only. Sizes: social post 1080x1080 / 1080x1350, banner or thumbnail 1280x720, poster 1080x1350. Text never overlaps (stack) and never overflows (max_width). Save PNG with save(img, "name.png"). If the user ATTACHED a picture: (a) to change/restyle/improve it → work on that file: ai_edit(file, prompt, strength) / ai_upscale / remove_bg — not a new ai_image; (b) as a REFERENCE for a new picture (same product/character/style in a new scene, a variation, "like this", "bundan", "buna benzer") → out = await ai_edit(file, "full English description of the NEW picture that keeps the key look of the reference", strength=0.7) and save it; for several variations call it with different seed= values; (c) to change only the WRITING on it (prices, dates, names, label info) → keep the picture: from PIL import Image; img = Image.open(file).convert("RGBA"), cover the old text with rect() in the matching background colour and write the new text with text() — never redraw the whole picture for a text change. If the request is unclear (what should change, what the new text is), ask one short question instead of guessing. If it fails, fix it and run again. Your final answer is 1–2 sentences about the picture — never mention or show code.',
         search: 'WEB SEARCH MODE is on: research like an analyst. Start from the attached real-time search results / live data; if they are not enough, use nexus-search with better or more specific queries and nexus-fetch to read the key pages (official sources first) before answering. Answer from the results. Lead with the direct answer (numbers, dates, names), then the important details. Mention how recent the information is. If the results do not contain the answer, say so honestly and give your best knowledge clearly marked as possibly outdated.',
         code: 'CODE MODE is on: act as a senior software engineer. Give complete, working, production-quality code (no placeholders like "..." or "rest of code"), with the file name as a heading above each file, correct imports, error handling and short comments. Briefly explain the approach first. Websites, games, dashboards, tools and UI → a nexus-app block (live panel, tested automatically). Python code → test it in the terminal (nexus-run) when it can run there; JavaScript/TypeScript logic → test it with nexus-js; fix failures before answering. Look up current library APIs with nexus-search when unsure. When fixing code, show the full corrected code and explain the bug.',
         think: 'DEEP THINKING MODE is on: think carefully and systematically. Break the problem down, consider alternatives and edge cases, verify calculations, then give a clear, well-justified final answer with the key reasoning steps (not the full scratch work).'
@@ -344,6 +344,11 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     function normalizeMessage(m) {
         if (!m || (m.role !== 'user' && m.role !== 'assistant')) return null;
         const out = { role: m.role, content: String(m.content || ''), display: m.display || m.displayContent || null, sources: m.sources || null, ts: m.ts || 0 };
+        if (m.role === 'assistant' && typeof m.enhanced === 'string') out.enhanced = m.enhanced.slice(0, 2000);
+        if (m.role === 'user') {
+            if (typeof m.mode === 'string' && m.mode.length < 12) out.mode = m.mode;
+            if (Array.isArray(m.attachments)) out.attachments = m.attachments.slice(0, 8).map(a => ({ name: String((a && a.name) || 'file').slice(0, 120), image: !!(a && a.image), thumb: a && typeof a.thumb === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(a.thumb) && a.thumb.length < 200000 ? a.thumb : null }));
+        }
         if (m.role === 'assistant' && Array.isArray(m.runs) && m.runs.length) {
             out.runs = m.runs.slice(0, 16).map(r => ({
                 kind: r && typeof r.kind === 'string' ? r.kind.slice(0, 10) : undefined,
@@ -374,7 +379,9 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         const data = JSON.stringify(chats);
         try { localStorage.setItem(chatStorageKey(), data); }
         catch (e) {
-            // quota exceeded → drop the oldest chats until it fits
+            // quota exceeded → first drop picture previews of the other chats, then the oldest chats
+            chats.forEach(c => { if (c.id !== currentChatId) (c.messages || []).forEach(m => { if (m.attachments) m.attachments = m.attachments.map(a => ({ name: a.name, image: a.image, thumb: null })); }); });
+            try { localStorage.setItem(chatStorageKey(), JSON.stringify(chats)); return; } catch (_) {}
             while (chats.length > 1) { chats.pop(); try { localStorage.setItem(chatStorageKey(), JSON.stringify(chats)); return; } catch (_) {} }
         }
     }
@@ -528,8 +535,31 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     const CODE_EXT = { javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', tsx: 'tsx', jsx: 'jsx', python: 'py', py: 'py', html: 'html', css: 'css', scss: 'scss', json: 'json', java: 'java', kotlin: 'kt', swift: 'swift', c: 'c', cpp: 'cpp', 'c++': 'cpp', csharp: 'cs', cs: 'cs', go: 'go', rust: 'rs', php: 'php', ruby: 'rb', sql: 'sql', bash: 'sh', sh: 'sh', shell: 'sh', powershell: 'ps1', yaml: 'yml', yml: 'yml', xml: 'xml', svg: 'svg', markdown: 'md', md: 'md', dart: 'dart', lua: 'lua', r: 'r', vue: 'vue', toml: 'toml', ini: 'ini', dockerfile: 'Dockerfile' };
     function codeLang(block) { const m = (block.className || '').match(/language-([\w+#-]+)/); return m ? m[1].toLowerCase() : ''; }
     function isPreviewable(lang, code) {
-        if (['html', 'svg'].includes(lang)) return true;
+        if (lang === 'svg') return /<svg[\s>]/i.test(code);
+        if (lang === 'html') return /<(!doctype|html|body|div|main|section|canvas|svg|button|form|table|h1|p|style|script)\b/i.test(code) && code.split('\n').length > 2;
         return (!lang || lang === 'xml') && /^\s*(<!doctype html|<html|<svg)/i.test(code);
+    }
+    // Only offer "Run" for Python the in-browser interpreter can really run: a complete program, no servers,
+    // GUI toolkits, keyboard input, sub-processes or packages that do not exist in the browser.
+    const PY_NO_RUN = /^\s*(?:from|import)\s+(flask|django|fastapi|starlette|uvicorn|gunicorn|tornado|aiohttp|tkinter|turtle|pygame|kivy|PyQt\d|PySide\d|wx|pyautogui|pynput|keyboard|mouse|selenium|playwright|torch|tensorflow|keras|jax|transformers|openai|anthropic|discord|telegram|telebot|aiogram|psycopg2|mysql|pymysql|pymongo|redis|sqlalchemy|streamlit|gradio|dash|socket|socketserver|subprocess|multiprocessing|win32\w*|winreg|serial|RPi|smbus|boto3|paramiko|requests|httpx|urllib3|bs4|scrapy)\b/m;
+    function canRunPython(code) {
+        const lines = code.split('\n').filter(l => l.trim() && !/^\s*#/.test(l));
+        if (!lines.length || (lines.length < 2 && !/print\s*\(/.test(code))) return false;
+        if (PY_NO_RUN.test(code)) return false;
+        if (/\binput\s*\(|os\.system\(|\.run\(\s*(host|port|debug)|app\.run\(|while\s+True\s*:\s*\n(?![\s\S]*\bbreak\b)/.test(code)) return false;
+        if (/^\s*(\.\.\.|…|# \.\.\.)\s*$/m.test(code)) return false;          // partial snippet
+        if (/^\s*(>>>|\$ |pip install)/m.test(code)) return false;               // console transcript / shell
+        return true;
+    }
+    // A preview of index.html also gets the other files of the same answer (style.css, script.js…) inlined.
+    function withSiblingFiles(html, pre) {
+        const scope = pre.closest('.msg-body') || document;
+        const files = {};
+        scope.querySelectorAll('pre[data-file] > code').forEach(c => { files[c.parentNode.dataset.file.split('/').pop()] = c.textContent; });
+        const get = h => { const k = String(h || '').split(/[?#]/)[0].split('/').pop(); return Object.prototype.hasOwnProperty.call(files, k) ? files[k] : null; };
+        return html
+            .replace(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, h) => { const c = get(h); return c == null ? m : `<style>\n${c}\n</style>`; })
+            .replace(/<script\b([^>]*)src=["']([^"']+\.m?js)["']([^>]*)>\s*<\/script>/gi, (m, a, h, b) => { const c = get(h); return c == null ? m : `<script${(a + b).replace(/\s*defer\b/i, '')}>\n${c.replace(/<\/script/gi, '<\\/script')}\n</script>`; });
     }
     function openPreview(code, lang) {
         let html = code;
@@ -595,9 +625,10 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                 const reactish = /^(jsx|tsx|javascript|js|typescript|ts)$/.test(lang) && /export\s+default/.test(code) && /<[A-Za-z][\s\S]*>/.test(code) && /react|useState|return\s*\(/.test(code);
                 if (isPreviewable(lang, code) || (A && reactish)) mk('', () => {
                     const k = reactish ? 'react' : (lang === 'svg' || /^\s*<svg/i.test(block.textContent)) ? 'svg' : 'html';
-                    if (A) openApp(block.textContent, k); else openPreview(block.textContent, lang);
+                    const src = k === 'html' ? withSiblingFiles(block.textContent, pre) : block.textContent;
+                    if (A) openApp(src, k); else openPreview(src, lang);
                 }, ico('play', 11) + ' ' + esc(t('preview')));
-                if (/^(python|py|python3)$/.test(lang) && window.NexusPy) {
+                if (/^(python|py|python3)$/.test(lang) && window.NexusPy && canRunPython(code)) {
                     mk('', () => window.NexusPy.renderRun(pre, block.textContent), ico('play', 11) + ' ' + esc(t('run'))).classList.add('run-btn');
                 }
                 if (code.split('\n').length > 1) mk('', () => {
@@ -622,13 +653,32 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             }).join('')}</div>`;
     }
 
+    // small JPEG preview of an attached picture, kept with the message (ChatGPT-style bubble preview)
+    async function makeThumb(file) {
+        try {
+            const bmp = await createImageBitmap(file);
+            const k = Math.min(1, 300 / Math.max(bmp.width, bmp.height));
+            const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+            cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close && bmp.close();
+            return cv.toDataURL('image/jpeg', 0.74);
+        } catch (e) { return null; }
+    }
+    function attachmentsHtml(list) {
+        const imgs = list.filter(a => a.thumb), other = list.filter(a => !a.thumb);
+        return `<div class="user-attach">${imgs.map(a => `<img class="ua-img" src="${esc(a.thumb)}" alt="${esc(a.name)}" title="${esc(a.name)}" loading="lazy">`).join('')}${other.map(a => `<span class="ua-file">${ico(a.image ? 'image' : 'doc', 14)}<span>${esc(a.name.length > 32 ? a.name.slice(0, 31) + '…' : a.name)}</span></span>`).join('')}</div>`;
+    }
     function renderMessage(m, index, animate = true) {
         removeWelcome();
         if (m.role === 'user') {
-            const { div, body } = messageShell('user');
-            body.innerHTML = mdToHtml(NexusIcons.stripEmoji(m.display || m.content));
+            const { div, body, content } = messageShell('user');
+            const txt = String(m.display || m.content || '').trim();
+            body.innerHTML = txt ? mdToHtml(NexusIcons.stripEmoji(txt)) : '';
+            if (m.attachments && m.attachments.length) body.insertAdjacentHTML('afterbegin', attachmentsHtml(m.attachments));
             if (m.mode && MODES[m.mode]) body.insertAdjacentHTML('afterbegin', `<span class="user-mode">${ico(MODES[m.mode].icon, 13)} ${esc(t(MODES[m.mode].label))}</span>`);
+            body.querySelectorAll('.ua-img').forEach(im => im.onclick = () => openLightbox(im.src));
             enhanceCode(body);
+            div.dataset.index = index;
+            addUserActions(content || body.parentNode, m, index);
             chatbox.appendChild(div);
             return div;
         }
@@ -645,6 +695,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     function fillAssistantBody(body, m, index, opts) {
         body.innerHTML = '';
         if (m.sources) { const s = document.createElement('div'); s.innerHTML = sourcesHtml(m.sources); body.appendChild(s); }
+        if (m.enhanced) { const d = document.createElement('details'); d.className = 'enh-note'; d.innerHTML = `<summary>${ico('sparkle', 13)} ${esc(LANG.base === 'tr' ? 'İsteğin geliştirildi' : 'Prompt improved')}</summary><p>${esc(m.enhanced)}</p>`; body.appendChild(d); }
         const segs = splitBlocks(m.content, opts.final);
         let runIndex = 0;
         let lastPlan = -1; segs.forEach((x, k) => { if (x.kind === 'plan') lastPlan = k; });
@@ -1068,26 +1119,73 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     }
 
     // ---------------------------------------------------- message actions
+    // ChatGPT-style row under answers: icon buttons (copy, read aloud, regenerate) — no file exports on every message
+    function actionBar(content, extraClass) {
+        const bar = document.createElement('div'); bar.className = 'msg-actions' + (extraClass ? ' ' + extraClass : '');
+        const mk = (ic, label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'msg-action'; b.innerHTML = icon(ic); b.title = label; b.setAttribute('aria-label', label); b.onclick = fn; bar.appendChild(b); return b; };
+        content.appendChild(bar);
+        return mk;
+    }
+    function flash(btn, ic) { const old = btn.innerHTML; btn.innerHTML = icon(ic); btn.classList.add('done'); setTimeout(() => { btn.innerHTML = old; btn.classList.remove('done'); }, 1500); }
     function addMessageActions(content, m) {
         const text = plainText(m.content);
         if (!text) return;
-        const bar = document.createElement('div'); bar.className = 'msg-actions';
-        const mk = (ic, label, fn) => { const b = document.createElement('button'); b.className = 'msg-action'; b.innerHTML = icon(ic) + `<span>${esc(label)}</span>`; b.onclick = fn; bar.appendChild(b); return b; };
-        const copyBtn = mk('copy', t('copy'), () => navigator.clipboard.writeText(text).then(() => { copyBtn.querySelector('span').textContent = t('copied'); setTimeout(() => (copyBtn.querySelector('span').textContent = t('copy')), 1600); }));
+        const mk = actionBar(content);
+        const copyBtn = mk('copy', t('copy'), () => navigator.clipboard.writeText(text).then(() => flash(copyBtn, 'check')));
         if (window.NexusTTS || 'speechSynthesis' in window) mk('volume', t('readAloud'), () => (window.NexusTTS && window.NexusTTS.speaking) ? stopSpeaking() : speak(text, true));
-        if (text.length > 280 || /\n\|.+\|/.test(text)) {
-            const exp = async (type, btn) => {
-                btn.disabled = true;
-                try { const spec = C.markdownToSpec(text, type, chatTitleFrom(messages)); const res = await C.build(spec, type); C.download(res.blob, res.filename); }
-                catch (e) { toast(t('docFailed'), 'error'); console.error(e); }
-                finally { btn.disabled = false; }
-            };
-            const wb = mk('file', 'Word', () => exp('docx', wb));
-            const pb = mk('file', 'PDF', () => exp('pdf', pb));
-            if (/\n\|.+\|\s*\n\|\s*:?-{2,}/.test('\n' + text)) { const xb = mk('file', 'Excel', () => exp('xlsx', xb)); }
-        }
-        content.appendChild(bar);
+        mk('refresh', LANG.base === 'tr' ? 'Yeniden oluştur' : 'Regenerate', () => {
+            const i = messages.indexOf(m); if (i < 0 || processing) return;
+            let u = i - 1; while (u >= 0 && messages[u].role !== 'user') u--;
+            if (u >= 0) resendFrom(u, plainText(messages[u].display || messages[u].content).trim());
+        });
     }
+    function addUserActions(content, m, index) {
+        const mk = actionBar(content, 'user-actions');
+        const txt = () => String(m.display || m.content || '').replace(/^\[ATTACHED FILES\][\s\S]*?\[USER REQUEST\]\n?/, '').split(/\n\n\[These attached files/)[0].trim();
+        const copyBtn = mk('copy', t('copy'), () => navigator.clipboard.writeText(txt()).then(() => flash(copyBtn, 'check')));
+        mk('edit', LANG.base === 'tr' ? 'Düzenle' : 'Edit', () => {
+            if (processing) return;
+            const msgDiv = content.closest('.message'); const body = content.querySelector('.msg-body');
+            if (!body || content.querySelector('.edit-box')) return;
+            const box = document.createElement('div'); box.className = 'edit-box';
+            box.innerHTML = `<textarea rows="3"></textarea><div class="edit-btns"><button type="button" class="edit-cancel">${esc(LANG.base === 'tr' ? 'İptal' : 'Cancel')}</button><button type="button" class="edit-send">${esc(LANG.base === 'tr' ? 'Gönder' : 'Send')}</button></div>`;
+            const ta = box.querySelector('textarea'); ta.value = txt();
+            body.style.display = 'none'; content.querySelector('.user-actions').style.display = 'none'; body.after(box);
+            ta.focus(); ta.style.height = Math.min(300, ta.scrollHeight + 4) + 'px';
+            box.querySelector('.edit-cancel').onclick = () => { box.remove(); body.style.display = ''; content.querySelector('.user-actions').style.display = ''; };
+            const go = () => { const v = ta.value.trim(); if (!v && !(m.attachments && m.attachments.length)) return; const i = messages.indexOf(m); if (i >= 0) resendFrom(i, v); };
+            box.querySelector('.edit-send').onclick = go;
+            ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } if (e.key === 'Escape') box.querySelector('.edit-cancel').click(); });
+            msgDiv && msgDiv.scrollIntoView({ block: 'nearest' });
+        });
+    }
+    // Edit / regenerate: drop the conversation from that user message on and send it again (attachments are kept).
+    let resendCtx = null;
+    function resendFrom(i, text) {
+        const um = messages[i]; if (!um || um.role !== 'user' || processing) return;
+        const c = String(um.content || '');
+        const head = c.match(/^\[ATTACHED FILES\][\s\S]*?\[USER REQUEST\]\n?/);
+        const tail = c.match(/\n\n\[These attached files are also in your terminal[\s\S]*$/);
+        resendCtx = { prefix: head ? head[0] : '', suffix: tail ? tail[0] : '', attachments: um.attachments || null, mode: um.mode || null };
+        messages = messages.slice(0, i);
+        chatbox.innerHTML = '';
+        if (!messages.length) renderWelcome();
+        messages.forEach((x, k) => renderMessage(x, k, false));
+        saveCurrentChat();
+        setMode(um.mode || null, true);
+        userInput.value = text || '';
+        const wait = lastSend ? Math.max(0, COOLDOWN_MS - (Date.now() - lastSend)) : 0;   // respect the send cooldown
+        setTimeout(handleSend, wait ? wait + 50 : 0);
+    }
+    function openLightbox(src) {
+        const lb = document.createElement('div'); lb.className = 'pm-lightbox';
+        lb.innerHTML = `<img src="${esc(src)}" alt="">`;
+        const close = () => { lb.remove(); document.removeEventListener('keydown', onKey); };
+        const onKey = e => { if (e.key === 'Escape') close(); };
+        lb.onclick = close; document.addEventListener('keydown', onKey);
+        document.body.appendChild(lb);
+    }
+
 
     // ========================================================== FILES
     const SCRIPTS = {
@@ -1244,6 +1342,40 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             .replace(/[.!?"“”]+/g, ' ').replace(/\s+/g, ' ').trim();
         if (q.length < 3) q = text;
         return q.slice(0, 160) + ' ' + new Date().getFullYear();
+    }
+    // ---- prompt enhancer (ChatGPT / DALL·E style "revised prompt") ----
+    const RE_FOLLOWUP = /^(bunu|bunun|şunu|onu|daha|biraz|az |çok |şimdi|sadece|değiştir|düzelt|ekle|kaldır|sil|yap(ar mısın)?$|tekrar|aynı|make it|make the|change|now |just |add |remove |fix |again|same)/i;
+    function enhanceKind(text, mode, files) {
+        if (!text || text.length > 600 || agentPerms().enhance === false) return null;
+        const prevAssistant = messages.slice(0, -1).some(m => m.role === 'assistant');
+        if (prevAssistant && (RE_FOLLOWUP.test(text.trim()) || text.length < 25)) return null;   // follow-up edit of something already made
+        if (mode === 'visual') return 'image';
+        if (mode === 'doc') return RE_PERSONAL_DOC.test(text) ? null : 'doc';
+        if (mode === 'code') return 'app';
+        if (mode) return null;
+        if (/\b(yap|oluştur|olustur|çiz|hazırla|tasarla|üret|create|make|draw|generate|design|build)\w*/i.test(text)) {
+            if (RE_ART.test(text) && !RE_DOC.test(text)) return 'image';
+            if (RE_DOC.test(text) && !RE_PERSONAL_DOC.test(text)) return 'doc';
+        }
+        return null;
+    }
+    const ENH_SYS = {
+        image: 'You improve prompts for an AI image generator. Given the user request (any language), reply with exactly two parts:\n1) One or two sentences in the SAME language as the user describing the improved idea (subject, style, mood, composition, colours, format).\n2) A line starting with "Prompt:" followed by a detailed ENGLISH image prompt of 40-80 words: concrete subject and details, setting, lighting, camera/lens or art style, colour palette, composition, quality words. No text/letters/logos in the picture unless the user asked for text. If the user attached a reference image, say the result should keep its key look (product shape, colours, style).\nKeep everything the user asked for; never change the subject. No other text.',
+        doc: 'You improve requests for a document/presentation generator. Reply in the SAME language as the user with 3-6 short sentences: the document type and format, the audience and goal, the main sections or slide flow (6-12 items, in one sentence), the tone, and what data/visuals to include (tables, charts, key numbers with sources). Keep everything the user asked for; do not invent personal facts. No headings, no lists, no other text.',
+        app: 'You improve requests for a web-app/code generator. Reply in the SAME language as the user with 3-6 short sentences: what the app does, the main features (concrete), the screens/UI layout, the visual style (colours, modern clean design, responsive/mobile), data handling (localStorage, sample data, validation) and nice extras that fit. Keep everything the user asked for. No code, no headings, no other text.'
+    };
+    async function enhanceRequest(text, kind, files) {
+        try {
+            const att = files && files.length ? `\n(The user attached: ${files.map(f => f.name + (f.isImage ? ' [image]' : '')).join(', ')})` : '';
+            const res = await fetchWithTimeout(API_BASE + '/api/chat', 12000, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model: 'openai/gpt-oss-20b', stream: false, temperature: 0.6, max_tokens: 900, reasoning: 'low', messages: [{ role: 'system', content: ENH_SYS[kind] }, { role: 'user', content: text.slice(0, 600) + att }] })
+            });
+            if (!res.ok) return null;
+            const j = await res.json();
+            const out = String(j.content || '').replace(/^["“]|["”]$/g, '').trim();
+            return out.length > 20 && out.length < 2000 ? out : null;
+        } catch (e) { return null; }
     }
     function needsAutoSearch(text) { return text.length < 500 && AUTO_SEARCH_RE.test(text); }
     // Turn a follow-up ("peki ya euro?") into a standalone search query using the conversation.
@@ -1476,7 +1608,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     async function handleSend() {
         if (processing) { stopGeneration(); return; }
         const text = userInput.value.trim();
-        if (!text && !files.length) return;
+        if (!text && !files.length && !(resendCtx && (resendCtx.prefix || resendCtx.attachments))) { resendCtx = null; return; }
         if (text.length > 40000) { toast(t('tooLong'), 'error'); return; }
         if (!canSend()) return;
         // anti-spam (the server has its own per-IP limits too)
@@ -1495,15 +1627,23 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (failed.length) { toast(t('filesFailed') + ' ' + failed.map(f => f.name + ' (' + f.error + ')').join(', '), 'error', 6000); return; }
 
         const mode = activeMode;
+        const sentFiles = files.slice();
         let content = text, display = text;
+        let attachments = null;
         if (files.length) {
-            display = files.map(f => f.name).join(', ') + (text ? '\n\n' + text : '');
+            display = text || ' ';
+            attachments = await Promise.all(files.slice(0, 8).map(async f => ({ name: f.name, image: !!f.isImage, thumb: f.isImage && f.file ? await makeThumb(f.file) : null })));
             const fileText = files.map(f => `--- ${f.name} ---\n${f.content.slice(0, FILE_CHAR_LIMIT)}${f.content.length > FILE_CHAR_LIMIT ? '\n…(truncated)' : ''}`).join('\n\n');
             content = `[ATTACHED FILES]\n${fileText}\n\n[USER REQUEST]\n${text || 'Analyse these files.'}`;
         }
         const rawUploads = window.NexusPy ? files.filter(f => f.file && f.status !== 'error').map(f => f.file) : [];
         if (rawUploads.length) content += `\n\n[These attached files are also in your terminal's working folder: ${rawUploads.map(f => f.name).join(', ')}]`;
-        const userMsg = { role: 'user', content, display: display !== content ? display : null, ts: Date.now(), mode: mode || undefined };
+        if (resendCtx) {   // edited / regenerated message: keep its attachments
+            if (resendCtx.prefix) content = resendCtx.prefix + (text || 'Analyse these files.') + resendCtx.suffix;
+            if (resendCtx.attachments) { attachments = resendCtx.attachments; display = text || ' '; }
+            resendCtx = null;
+        }
+        const userMsg = { role: 'user', content, display: display !== content ? display : null, ts: Date.now(), mode: mode || undefined, attachments: attachments || undefined };
         messages.push(userMsg);
         renderMessage(userMsg, messages.length - 1);
         scrollToBottom(true);
@@ -1525,8 +1665,9 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         await ensureCompact(body);
         let extra = '';
         let sources = null;
-        const docSearch = needsDocResearch(text, mode, files);
-        const doSearch = !!text && mode !== 'image' && agentPerms().search !== false && (mode === 'search' || docSearch || (!files.length && needsAutoSearch(text)));
+        // (the attachment list is already cleared above → use sentFiles)
+        const docSearch = needsDocResearch(text, mode, sentFiles);
+        const doSearch = !!text && mode !== 'visual' && mode !== 'code' && agentPerms().search !== false && (mode === 'search' || docSearch || (!sentFiles.length && needsAutoSearch(text)));
         if (doSearch) {
             body.innerHTML = `<div class="web-search-badge"><svg width="12" height="12"><use href="#icon-search"/></svg> ${esc(t('searching'))}</div>`;
             const query = docSearch && !(mode === 'search') ? docQuery(text) : await searchQueryFor(text);
@@ -1539,11 +1680,20 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             }
             body.innerHTML = sourcesHtml(sources) + `<span class="reasoning-note">${esc(t('thinking'))}</span>`;
         }
+        // creation requests: expand the user's short prompt into a detailed brief first (shown to the user)
+        let enhanced = null;
+        const enhKind = enhanceKind(text, mode, sentFiles);
+        if (enhKind) {
+            body.innerHTML = (sources ? sourcesHtml(sources) : '') + `<span class="reasoning-note">${esc(LANG.base === 'tr' ? 'İsteğin geliştiriliyor…' : 'Improving your prompt…')}</span>`;
+            enhanced = await enhanceRequest(text, enhKind, sentFiles);
+            if (enhanced) extra += `\n\n[ENHANCED BRIEF — the user's request expanded by Nexus for a better result. Follow it, but the user's own words win if they differ; do not add personal facts (names, dates, prices) the user did not give.]\n${enhanced}`;
+            body.innerHTML = (sources ? sourcesHtml(sources) : '') + `<span class="reasoning-note">${esc(t('thinking'))}</span>`;
+        }
         if (mode) extra += `\n\n[Nexus: ${MODE_NOTE[mode]}]`;
         // a document asked for without the document mode still gets the long output budget (full reports are big)
-        const M = MODES[mode] || (RE_DOC.test(text || '') && !files.length ? { tokens: 16000 } : {});
+        const M = MODES[mode] || (RE_DOC.test(text || '') && !sentFiles.length ? { tokens: 16000 } : {});
 
-        const assistant = { role: 'assistant', content: '', sources, ts: Date.now(), runs: [], mode: mode || undefined, _live: true };
+        const assistant = { role: 'assistant', content: '', sources, ts: Date.now(), runs: [], mode: mode || undefined, enhanced: enhanced || undefined, _live: true };
         let full = '';
         let raf = 0;
         let agentStopped = false;
@@ -1709,7 +1859,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     const MAX_RUNS = 12;
     // ------------------------------------------------------- agent permissions, confirmations and action log
     const PERM_KEY = 'nexusAgentPerms';
-    const PERM_DEFAULT = { search: true, python: true, js: true, app: true, ai: true, confirm: true };
+    const PERM_DEFAULT = { search: true, python: true, js: true, app: true, ai: true, confirm: true, enhance: true };
     function agentPerms() { try { return Object.assign({}, PERM_DEFAULT, JSON.parse(localStorage.getItem(PERM_KEY)) || {}); } catch (e) { return Object.assign({}, PERM_DEFAULT); } }
     function setAgentPerms(p) { try { localStorage.setItem(PERM_KEY, JSON.stringify(p)); } catch (e) { } }
     function permsPrompt() {

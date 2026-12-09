@@ -201,7 +201,13 @@
             if (!aiAllowed()) throw new Error('AI_IMAGE_UNSUPPORTED: on-device AI models are disabled by the user (WebGPU off)');
             if (!(await aiCanRun())) {
                 mstat('image.sd-turbo', 'unavailable', isLightDevice() ? 'telefon / zayıf cihaz' : 'WebGPU yok');
-                if (init) throw new Error('AI_IMAGE_UNSUPPORTED: editing a picture needs a computer with WebGPU');
+                if (init) {
+                    // phones / no WebGPU: "look at" the reference with the vision model, then draw the new picture from
+                    // the request + that description (free cloud FLUX) — keeps product, colours and style close.
+                    progress && progress(LANGTR() ? 'Referans görsel inceleniyor…' : 'Studying the reference image…');
+                    const desc = await describeReference(init).catch(() => '');
+                    if (desc) prompt = `${prompt}. Match the reference image closely: ${desc}`.slice(0, 1400);
+                }
                 try {
                     mstat('image.pollinations', 'running');
                     const buf = await pollinations(prompt, width, height, seed, t => { mstat('image.pollinations', 'running', t); progress && progress(t); });
@@ -305,6 +311,22 @@
     };
 
     // Same image engine the chat uses, for slides and Word reports: SD-Turbo on capable computers, free cloud FLUX on phones.
+    const LANGTR = () => !!(window.NexusI18n && window.NexusI18n.LANG && window.NexusI18n.LANG.base === 'tr');
+    async function describeReference(bytes) {
+        const blob = new Blob([bytes instanceof ArrayBuffer ? bytes : (bytes.buffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes)]);
+        const bmp = await createImageBitmap(blob);
+        const k = Math.min(1, 768 / Math.max(bmp.width, bmp.height));
+        const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+        cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+        const b64 = cv.toDataURL('image/jpeg', 0.85).split(',')[1];
+        const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 30000);
+        try {
+            const r = await fetch('/api/vision', { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: 'English', contents: [{ parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }, { text: 'Describe this reference image for an AI image generator, in English, 50-90 words, no intro: the main subject with its exact shape, materials, colours and distinctive details (logos/labels described, not quoted), the art or photo style, lighting, camera angle, composition and background.' }] }] }) });
+            const j = await r.json();
+            const txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
+            return String(txt || '').replace(/\s+/g, ' ').trim().slice(0, 700);
+        } finally { clearTimeout(timer); }
+    }
     window.NexusAIImage = {
         enabled: () => aiAllowed(),
         light: isLightDevice,
