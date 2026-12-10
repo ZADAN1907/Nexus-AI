@@ -1775,3 +1775,6 @@ svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
 .enh-note[open] summary { margin-bottom: 6px; }
 .enh-note p { margin: 0; padding: 8px 12px; border-left: 2px solid var(--border2); color: var(--text2); white-space: pre-wrap; }
 .ref-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text3); margin: 0 0 8px; }
+
+/* v5.8.1 — icon SVGs never get the coloured badge background meant for their wrappers (code icon was green) */
+svg.ico { background: none !important; }
