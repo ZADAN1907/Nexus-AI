@@ -3,6 +3,7 @@
  *  data-source : sayfanın yazıldığı dil (varsayılan tr)
  *  data-native : uygulamanın zaten kendisi desteklediği diller (bunlarda hiçbir şey yapılmaz)
  *  data-skip   : çevrilmeyecek alanlar (kullanıcı içeriği, dosya adları, yer adları…)
+ *  data-source-var : (isteğe bağlı) sayfanın o an gösterdiği dili veren global değişken, ör. NexusI18n.LANG
  * Test için adrese ?lang=de eklenebilir.
  */
 (function () {
@@ -26,9 +27,12 @@
   var TL = pickLang();
   if (NATIVE.indexOf(TL.toLowerCase()) >= 0 || NATIVE.indexOf(TL.split('-')[0]) >= 0) return;
 
-  var KEY = 'autolang:' + SRC + ':' + TL;
-  var cache = {};
-  try { cache = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { cache = {}; }
+  var KEY, cache = {};
+  function loadCache() {
+    KEY = 'autolang:' + SRC + ':' + TL;
+    try { cache = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { cache = {}; }
+  }
+  loadCache();
   var hadCache = Object.keys(cache).length > 0;
 
   /* ilk çeviri bitene kadar sayfa bir an gizlenir (en fazla 2,5 sn) */
@@ -140,6 +144,15 @@
   function schedule() { clearTimeout(schedT); schedT = setTimeout(scan, 120); }
 
   function start() {
+    if (ds.sourceVar) {
+      var v = window;
+      ds.sourceVar.split('.').forEach(function (p) { v = v && v[p]; });
+      if (typeof v === 'string' && v) {
+        v = v.toLowerCase();
+        if (v === TL.toLowerCase() || v === TL.split('-')[0]) { reveal(); return; }
+        if (v !== SRC) { SRC = v; loadCache(); }
+      }
+    }
     root.setAttribute('lang', TL);
     scan();
     new MutationObserver(schedule).observe(document.body, {
