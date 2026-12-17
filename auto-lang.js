@@ -147,6 +147,7 @@
     if (ds.sourceVar) {
       var v = window;
       ds.sourceVar.split('.').forEach(function (p) { v = v && v[p]; });
+      if (v && typeof v === 'object') v = v.ui || v.base || v.tag || v.code;
       if (typeof v === 'string' && v) {
         v = v.toLowerCase();
         if (v === TL.toLowerCase() || v === TL.split('-')[0]) { reveal(); return; }
