@@ -2128,7 +2128,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     let recognition = null, isListening = false, speechTimeout = null;
     function initVoiceRecognition() {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) { micButton.style.display = 'none'; return; }
+        micButton.style.display = 'none'; if (!SR) return;   // dictation button removed (every phone keyboard has one); voice chat replaces it
         recognition = new SR();
         recognition.continuous = true; recognition.interimResults = true; recognition.lang = LANG.tag;
         recognition.onstart = () => { isListening = true; micButton.classList.add('listening'); userInput.placeholder = t('listening'); armSilence(); };
@@ -2639,73 +2639,167 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     }
 
     // ---------------------------------------------------------------- voice chat (hands-free, like ChatGPT voice)
-    let voiceOn = false, vRec = null, vOverlay = null, vEmpty = 0;
-    function voicePrompt() { return voiceOn ? '\n\nVOICE CHAT — the user is talking to you by voice and hears your answer read aloud: reply in short, natural spoken sentences (usually 1-4), no markdown, lists, tables, code or links unless the user asks; end with a short question when it helps the conversation.' : ''; }
+    // Works in every modern browser: the microphone is recorded (MediaRecorder), the end of a sentence is found by
+    // listening for silence, the clip is turned into text by Whisper on the server (/api/transcribe, Groq), and the
+    // answer is read aloud with the device's own voice.
+    let voiceOn = false, vOverlay = null, vEmpty = 0, vStream = null, vCtx = null, vAnalyser = null, vRecorder = null, vRaf = 0, vGen = 0;
+    function voicePrompt() { return voiceOn ? '\n\nVOICE CHAT — the user is talking to you by voice and hears your answer read aloud: reply in short, natural spoken sentences (usually 1-4), no markdown, lists, tables, code, emojis or links unless the user asks; end with a short question when it helps the conversation.' : ''; }
+    const voiceSupported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && (window.AudioContext || window.webkitAudioContext));
     function vSet(state, text) {
         if (!vOverlay) return;
         vOverlay.dataset.state = state;
-        const lbl = { listening: L('Dinliyorum…', 'Listening…'), thinking: L('Düşünüyor…', 'Thinking…'), speaking: L('Konuşuyor — sözünü kesmek için dokun', 'Speaking — tap to interrupt'), paused: L('Konuşmak için dokun', 'Tap to talk'), error: text || '' }[state] || '';
+        const lbl = { listening: L('Dinliyorum… konuşabilirsin', 'Listening… go ahead'), hearing: L('Dinliyorum…', 'Listening…'), transcribing: L('Anlıyorum…', 'Transcribing…'), thinking: L('Düşünüyor…', 'Thinking…'), speaking: L('Konuşuyor — sözünü kesmek için dokun', 'Speaking — tap to interrupt'), paused: L('Konuşmak için küreye dokun', 'Tap the orb to talk'), error: text || '' }[state] || '';
         vOverlay.querySelector('.vo-status').textContent = lbl;
         if (text != null && state !== 'error') vOverlay.querySelector('.vo-text').textContent = text;
     }
-    function vListen() {
-        if (!voiceOn) return;
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) { vSet('error', L('Bu tarayıcı konuşma tanımayı desteklemiyor (Chrome veya Safari kullan).', 'Speech recognition is not supported in this browser.')); return; }
-        try { vRec && vRec.abort(); } catch (e) { }
-        const rec = new SR(); vRec = rec;
-        rec.lang = LANG.tag; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-        let finalText = '', lastText = '';
-        rec.onresult = e => {
-            let interim = ''; finalText = '';
-            for (let i = 0; i < e.results.length; i++) { const tr = e.results[i][0].transcript; if (e.results[i].isFinal) finalText += tr; else interim += tr; }
-            lastText = (finalText + interim).trim();
-            vSet('listening', lastText);
-        };
-        rec.onerror = e => {
-            if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { vSet('error', L('Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofona izin ver.', 'Microphone permission denied.')); voiceOn = false; }
-        };
-        rec.onend = () => {
-            if (vRec !== rec || !voiceOn) return;
-            const said = (finalText || lastText).trim();
-            if (said) { vEmpty = 0; vSend(said); }
-            else if (++vEmpty < 3) setTimeout(vListen, 250);
-            else vSet('paused', '');
-        };
-        vSet('listening', '');
-        try { rec.start(); } catch (e) { setTimeout(vListen, 400); }
+    function vLevel(x) { if (vOverlay) vOverlay.querySelector('.vo-orb').style.transform = `scale(${(1 + Math.min(0.35, x * 4)).toFixed(3)})`; }
+    function vMime() {
+        for (const m of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg']) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) { } }
+        return '';
     }
-    async function vSpeak(text) {
-        const clean = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, ' ').replace(/\s+/g, ' ').trim();
+    async function vMic() {
+        if (vStream && vStream.getAudioTracks().some(t => t.readyState === 'live')) return true;
+        try {
+            vStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        } catch (e) {
+            const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+            vSet('error', denied ? L('Mikrofon izni verilmedi. Adres çubuğundaki kilit simgesinden mikrofona izin ver, sonra küreye dokun.', 'Microphone permission denied. Allow it from the lock icon in the address bar, then tap the orb.')
+                : L('Mikrofon bulunamadı veya başka bir uygulama kullanıyor.', 'No microphone found, or another app is using it.'));
+            return false;
+        }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!vCtx || vCtx.state === 'closed') vCtx = new AC();
+        try { await vCtx.resume(); } catch (e) { }
+        vAnalyser = vCtx.createAnalyser(); vAnalyser.fftSize = 1024;
+        vCtx.createMediaStreamSource(vStream).connect(vAnalyser);
+        return true;
+    }
+    function vReleaseMic() {
+        cancelAnimationFrame(vRaf);
+        try { vRecorder && vRecorder.state !== 'inactive' && vRecorder.stop(); } catch (e) { }
+        vRecorder = null;
+        if (vStream) { vStream.getTracks().forEach(t => t.stop()); vStream = null; }
+        if (vCtx) { try { vCtx.close(); } catch (e) { } vCtx = null; }
+        vAnalyser = null;
+    }
+    // Record one utterance: starts when the user speaks, ends after ~1.1 s of silence (or 30 s). Resolves with a Blob or null.
+    function vRecordUtterance(gen) {
+        return new Promise(resolve => {
+            const mime = vMime();
+            let rec;
+            try { rec = new MediaRecorder(vStream, mime ? { mimeType: mime } : undefined); } catch (e) { resolve(null); return; }
+            vRecorder = rec;
+            const parts = [];
+            rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+            let spoke = false, speechMs = 0, silentSince = 0, noise = 0.006, done = false;
+            const t0 = performance.now();
+            rec.onstop = () => { cancelAnimationFrame(vRaf); vLevel(0); resolve(spoke && speechMs > 250 && gen === vGen ? new Blob(parts, { type: rec.mimeType || mime || 'audio/webm' }) : null); };
+            const finish = () => { if (done) return; done = true; try { rec.stop(); } catch (e) { resolve(null); } };
+            rec.start(250);
+            const buf = new Float32Array(vAnalyser.fftSize);
+            let last = performance.now();
+            const tick = () => {
+                if (gen !== vGen || !voiceOn) { finish(); return; }
+                const now = performance.now(), dt = now - last; last = now;
+                vAnalyser.getFloatTimeDomainData(buf);
+                let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+                const rms = Math.sqrt(sum / buf.length);
+                if (!spoke && now - t0 < 600) noise = Math.max(noise, Math.min(0.03, rms * 1.3));   // learn the room noise for the first moment
+                const loud = rms > Math.max(0.012, noise * 2.2);
+                vLevel(loud ? rms : rms * 0.4);
+                if (loud) { speechMs += dt; silentSince = 0; if (!spoke && speechMs > 120) { spoke = true; vSet('hearing', ''); } }
+                else if (spoke) { silentSince = silentSince || now; if (now - silentSince > 1100) { finish(); return; } }
+                if (!spoke && now - t0 > 8000) { finish(); return; }           // nothing said
+                if (now - t0 > 30000) { finish(); return; }                    // one turn is at most 30 s
+                vRaf = requestAnimationFrame(tick);
+            };
+            vRaf = requestAnimationFrame(tick);
+        });
+    }
+    function blobToBase64(blob) {
+        return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob); });
+    }
+    async function vTranscribe(blob) {
+        const r = await fetchWithTimeout(API_BASE + '/api/transcribe', 25000, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audio: await blobToBase64(blob), mime: blob.type, lang: LANG.base })
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error((data.error && data.error.message) || ('HTTP ' + r.status));
+        return String(data.text || '').trim();
+    }
+    async function vListen() {
+        if (!voiceOn) return;
+        const gen = ++vGen;
+        if (!(await vMic())) return;
+        if (gen !== vGen || !voiceOn) return;
+        vSet('listening', '');
+        const blob = await vRecordUtterance(gen);
+        if (gen !== vGen || !voiceOn) return;
+        if (!blob) { if (++vEmpty < 3) vListen(); else vSet('paused', ''); return; }
+        vSet('transcribing', '');
+        let said = '';
+        try { said = await vTranscribe(blob); }
+        catch (e) { if (gen === vGen) vSet('error', L('Ses metne çevrilemedi: ', 'Could not transcribe: ') + e.message + L(' — tekrar denemek için küreye dokun.', ' — tap the orb to retry.')); return; }
+        if (gen !== vGen || !voiceOn) return;
+        if (!said) { if (++vEmpty < 3) vListen(); else vSet('paused', ''); return; }
+        vEmpty = 0;
+        vSend(said);
+    }
+    // Speech output: the device voice (instant, no download) when it has one for the language, otherwise Nexus' on-device voice.
+    function vSystemVoice() {
+        if (!('speechSynthesis' in window)) return null;
+        const vs = speechSynthesis.getVoices() || [];
+        const base = LANG.base.toLowerCase();
+        const same = vs.filter(v => (v.lang || '').toLowerCase().replace('_', '-').split('-')[0] === base);
+        return same.find(v => /natural|neural|online|premium|enhanced|google/i.test(v.name)) || same.find(v => v.localService) || same[0] || null;
+    }
+    function vSentences(text) { return (String(text).match(/[^.!?…\n]+[.!?…]*/g) || [text]).map(s => s.trim()).filter(Boolean); }
+    async function vSpeak(text, gen) {
+        const clean = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#*_`>|~]/g, ' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
         if (!clean) return;
-        if (window.NexusTTS) {
-            try { await window.NexusTTS.speak(clean, { fallbackLang: LANG.base }); } catch (e) { }
-            const t0 = Date.now();
-            while (voiceOn && vOverlay && vOverlay.dataset.state === 'speaking' && (window.NexusTTS.speaking || Date.now() - t0 < 600)) await new Promise(r => setTimeout(r, 200));
+        const voice = vSystemVoice();
+        if (voice || !window.NexusTTS) {
+            if (!('speechSynthesis' in window)) return;
+            speechSynthesis.cancel();
+            for (const s of vSentences(clean.slice(0, 2500))) {          // sentence by sentence: Chrome cuts long utterances off
+                if (gen !== vGen || !voiceOn) return;
+                await new Promise(res => {
+                    const u = new SpeechSynthesisUtterance(s); u.lang = LANG.tag; try { if (voice) u.voice = voice; } catch (e) { }
+                    const guard = setTimeout(res, 2500 + s.length * 110);   // onend is not always fired
+                    u.onend = u.onerror = () => { clearTimeout(guard); res(); };
+                    try { speechSynthesis.speak(u); } catch (e) { clearTimeout(guard); res(); }
+                });
+            }
             return;
         }
-        if (!('speechSynthesis' in window)) return;
-        await new Promise(res => { const u = new SpeechSynthesisUtterance(clean.slice(0, 3000)); u.lang = LANG.tag; u.onend = u.onerror = res; speechSynthesis.cancel(); speechSynthesis.speak(u); });
+        try { await window.NexusTTS.speak(clean, { fallbackLang: LANG.base }); } catch (e) { }
+        const t0 = Date.now();
+        while (gen === vGen && voiceOn && (window.NexusTTS.speaking || Date.now() - t0 < 600)) await new Promise(r => setTimeout(r, 200));
     }
     async function vSend(text) {
         if (!voiceOn) return;
-        if (processing) { vSet('thinking', text); return; }
+        const gen = ++vGen;
         vSet('thinking', text);
+        if (processing) { await new Promise(r => { const iv = setInterval(() => { if (!processing) { clearInterval(iv); r(); } }, 300); }); }
         userInput.value = text;
         await handleSend();
+        if (gen !== vGen || !voiceOn) return;
         const last = messages[messages.length - 1];
-        if (!voiceOn) return;
         if (!last || last.role !== 'assistant') { vListen(); return; }
         const reply = plainText(last.content);
         vSet('speaking', reply.length > 260 ? reply.slice(0, 260) + '…' : reply);
-        await vSpeak(reply);
-        if (voiceOn && vOverlay && vOverlay.dataset.state === 'speaking') vListen();
+        try { await vSpeak(reply, gen); } catch (e) { }
+        if (gen === vGen && voiceOn) vListen();
     }
+    function vInterrupt() { vGen++; stopSpeaking(); try { speechSynthesis.cancel(); } catch (e) { } }
     function openVoice() {
         if (voiceOn) return;
         if (processing) { toast(L('Cevap bitince sesli sohbeti başlatabilirsin.', 'Wait for the answer to finish.')); return; }
-        try { stopRecognition(); } catch (e) { }
+        if (!voiceSupported()) { toast(L('Bu tarayıcı mikrofon kaydını desteklemiyor. Chrome, Safari, Edge veya Firefox\'un güncel sürümünü kullan.', 'This browser cannot record audio.'), 'error'); return; }
         voiceOn = true; vEmpty = 0;
+        // unlock speech output inside this tap (iPhone/Safari only allow it after a user gesture)
+        try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.getVoices(); } catch (e) { }
         vOverlay = document.createElement('div'); vOverlay.className = 'voice-overlay';
         vOverlay.innerHTML = `<div class="vo-top">${esc(L('Sesli sohbet', 'Voice chat'))}</div>
             <button type="button" class="vo-orb" aria-label="${esc(L('Konuş', 'Talk'))}"><span></span><span></span><span></span></button>
@@ -2714,17 +2808,15 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         document.body.appendChild(vOverlay);
         vOverlay.querySelector('.vo-orb').onclick = () => {
             const st = vOverlay.dataset.state;
-            if (st === 'speaking') { stopSpeaking(); vListen(); }
-            else if (st === 'listening') { try { vRec && vRec.stop(); } catch (e) { } }
+            if (st === 'speaking') { vInterrupt(); vListen(); }
+            else if (st === 'hearing') { try { vRecorder && vRecorder.state !== 'inactive' && vRecorder.stop(); } catch (e) { } }   // "I'm done talking"
             else if (st === 'paused' || st === 'error') { vEmpty = 0; vListen(); }
         };
         vOverlay.querySelector('.vo-end').onclick = closeVoice;
         vListen();
     }
     function closeVoice() {
-        voiceOn = false;
-        try { vRec && vRec.abort(); } catch (e) { }
-        vRec = null; stopSpeaking();
+        voiceOn = false; vInterrupt(); vReleaseMic();
         if (vOverlay) { vOverlay.remove(); vOverlay = null; }
     }
 
@@ -2742,8 +2834,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         searchInput.addEventListener('keydown', e => { if (e.key === 'Escape') { searchInput.value = ''; renderChatHistory(); } });
         renderAssistantList();
         // composer: voice chat button + long-document badge
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SR && micButton && micButton.parentNode) {
+        if (voiceSupported() && micButton && micButton.parentNode) {
             const vb = document.createElement('button'); vb.id = 'voiceChatBtn'; vb.type = 'button'; vb.className = 'icon-btn';
             vb.title = L('Sesli sohbet', 'Voice chat'); vb.setAttribute('aria-label', vb.title);
             vb.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="7" x2="8" y2="17"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>';

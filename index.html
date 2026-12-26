@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://image.pollinations.ai">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" rel="stylesheet">
-    <link href="assets/css/app.css?v=6.0" rel="stylesheet">
+    <link href="assets/css/app.css?v=6.1" rel="stylesheet">
     <script>
         // apply saved theme before first paint (no flash)
         try { if (localStorage.getItem('theme') === 'light') document.documentElement.classList.add('pre-light'); } catch (e) {}
@@ -170,7 +170,7 @@
                     <button id="fileUploadButton" class="icon-btn" data-i18n-title="files"><svg><use href="#icon-paperclip"/></svg></button>
                     <textarea id="userInput" autocomplete="off" rows="1"></textarea>
                     <div class="input-actions">
-                        <button id="micButton" class="icon-btn"><svg><use href="#icon-mic"/></svg></button>
+                        <button id="micButton" class="icon-btn" hidden style="display:none"><svg><use href="#icon-mic"/></svg></button>
                         <span class="cooldown" id="cooldown"></span>
                         <button id="sendButton" data-i18n="send"></button>
                     </div>
@@ -285,7 +285,7 @@
     <script src="assets/js/creators.js?v=5.7.7"></script>
     <script src="assets/js/python.js?v=5.8"></script>
     <script src="assets/js/agent.js?v=5.9.2"></script>
-    <script src="assets/js/app.js?v=6.0.1"></script>
+    <script src="assets/js/app.js?v=6.1"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-core.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/plugins/autoloader/prism-autoloader.min.js" defer></script>
     <script src="https://accounts.google.com/gsi/client" async defer></script>

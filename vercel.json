@@ -11,6 +11,9 @@
     },
     "api/vision.js": {
       "maxDuration": 60
+    },
+    "api/transcribe.js": {
+      "maxDuration": 30
     }
   },
   "headers": [
@@ -75,7 +78,7 @@
       ]
     },
     {
-      "source": "/api/(chat|search|vision)",
+      "source": "/api/(chat|search|vision|transcribe)",
       "headers": [
         {
           "key": "Cache-Control",
