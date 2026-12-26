@@ -1853,3 +1853,13 @@ html[dir="rtl"] .message.user .msg-content { align-items: flex-start; }
 /* links inside the app UI */
 #settingsModal a { color: var(--text2); text-decoration: none; border-bottom: 1px solid var(--border2); }
 #settingsModal a:hover { color: var(--text); border-color: var(--text3); }
+/* ===== v5.9.3 — sidebar close button (mobile), menu button never covers the logo ===== */
+.sidebar-close { display: none; }
+@media (max-width: 768px) {
+    .sidebar-close {
+        display: flex; align-items: center; justify-content: center; margin-left: auto; flex-shrink: 0;
+        width: 36px; height: 36px; padding: 0; background: transparent; border: 0; border-radius: 10px; color: var(--text2); cursor: pointer;
+    }
+    .sidebar-close:hover, .sidebar-close:active { background: var(--surface2); color: var(--text); }
+    body.sb-open .sidebar-toggle { display: none !important; }
+}

@@ -2273,8 +2273,10 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     $('newChatButton').addEventListener('click', () => { if (processing) stopGeneration(); createNewChat(); closeSidebar(); userInput.focus(); });
 
     const sidebar = $('sidebar'), mobOverlay = $('mobOverlay'), sidebarToggle = $('sidebarToggle');
-    function openSidebar() { sidebar.classList.add('open'); mobOverlay.classList.add('active'); sidebarToggle.innerHTML = '<svg width="16" height="16"><use href="#icon-x"/></svg>'; }
-    function closeSidebar() { sidebar.classList.remove('open'); mobOverlay.classList.remove('active'); sidebarToggle.innerHTML = '<svg width="16" height="16"><use href="#icon-menu"/></svg>'; }
+    // ChatGPT-style: the menu button hides while the sidebar is open; the sidebar has its own close (X) button
+    function openSidebar() { sidebar.classList.add('open'); mobOverlay.classList.add('active'); document.body.classList.add('sb-open'); }
+    function closeSidebar() { sidebar.classList.remove('open'); mobOverlay.classList.remove('active'); document.body.classList.remove('sb-open'); }
+    $('sidebarClose') && $('sidebarClose').addEventListener('click', closeSidebar);
     sidebarToggle.addEventListener('click', () => (sidebar.classList.contains('open') ? closeSidebar() : openSidebar()));
     mobOverlay.addEventListener('click', closeSidebar);
     window.addEventListener('resize', () => { if (window.innerWidth > 768) closeSidebar(); });
