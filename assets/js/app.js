@@ -539,17 +539,28 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (lang === 'html') return /<(!doctype|html|body|div|main|section|canvas|svg|button|form|table|h1|p|style|script)\b/i.test(code) && code.split('\n').length > 2;
         return (!lang || lang === 'xml') && /^\s*(<!doctype html|<html|<svg)/i.test(code);
     }
-    // Only offer "Run" for Python the in-browser interpreter can really run: a complete program, no servers,
-    // GUI toolkits, keyboard input, sub-processes or packages that do not exist in the browser.
-    const PY_NO_RUN = /^\s*(?:from|import)\s+(flask|django|fastapi|starlette|uvicorn|gunicorn|tornado|aiohttp|tkinter|turtle|pygame|kivy|PyQt\d|PySide\d|wx|pyautogui|pynput|keyboard|mouse|selenium|playwright|torch|tensorflow|keras|jax|transformers|openai|anthropic|discord|telegram|telebot|aiogram|psycopg2|mysql|pymysql|pymongo|redis|sqlalchemy|streamlit|gradio|dash|socket|socketserver|subprocess|multiprocessing|win32\w*|winreg|serial|RPi|smbus|boto3|paramiko|requests|httpx|urllib3|bs4|scrapy)\b/m;
+    // Only offer "Run" for Python that really runs in the browser: every import must be a standard-library module or a
+    // package the in-browser Python has, nothing may wait for keyboard input or read a file that does not exist, no
+    // servers / GUI / sub-processes, and the program has to show something (print, a chart, a saved file).
+    const PY_OK_MODULES = new Set(('abc argparse array ast asyncio base64 binascii bisect calendar cmath collections colorsys contextlib copy csv dataclasses datetime decimal difflib doctest enum fractions functools gc gzip hashlib heapq hmac html io itertools json keyword locale logging math numbers operator os pathlib pickle pprint queue random re secrets shutil sqlite3 statistics string struct sys tempfile textwrap time timeit traceback types typing unicodedata unittest uuid warnings weakref xml zipfile zlib '
+        + 'numpy pandas matplotlib scipy sympy PIL sklearn networkx statsmodels seaborn regex nexus pytz dateutil yaml').split(' '));
     function canRunPython(code) {
         const lines = code.split('\n').filter(l => l.trim() && !/^\s*#/.test(l));
         if (!lines.length || (lines.length < 2 && !/print\s*\(/.test(code))) return false;
-        if (PY_NO_RUN.test(code)) return false;
-        if (/\binput\s*\(|os\.system\(|\.run\(\s*(host|port|debug)|app\.run\(|while\s+True\s*:\s*\n(?![\s\S]*\bbreak\b)/.test(code)) return false;
+        // every imported top-level module must be available in the browser
+        const mods = [...code.matchAll(/^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.,\s]+?))\s*(?:#.*)?$/gm)]
+            .flatMap(m => (m[1] || m[2] || '').split(',').map(x => x.trim().split(/\s+as\s+/)[0].split('.')[0]).filter(Boolean));
+        if (mods.some(x => !PY_OK_MODULES.has(x))) return false;
+        if (/\b(input|raw_input)\s*\(|sys\.argv|sys\.stdin|argparse\.|os\.system\(|os\.popen\(|subprocess|asyncio\.run\(|\.run\(\s*(host|port|debug)|app\.run\(|socket\.|threading\.|getpass|webbrowser/.test(code)) return false;
+        if (/while\s+True\s*:/.test(code) && !/\bbreak\b|\breturn\b/.test(code)) return false;
+        // reads a file that the code itself does not create
+        const reads = [...code.matchAll(/(?:open|read_csv|read_excel|read_json|read_table|loadtxt|genfromtxt|Image\.open|imread)\(\s*(?:r|f)?["']([^"']+)["']([^)]*)\)/g)]
+            .filter(m => !/["']\s*[wax]b?\+?["']|mode\s*=\s*["'][wax]/.test(m[2]) && !/^https?:/.test(m[1]));
+        if (reads.some(m => !new RegExp(`["']${m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']\\s*,\\s*["'][wa]|to_csv\\(\\s*["']${m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|savefig\\(\\s*["']${m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|\\.save\\(\\s*["']${m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(code))) return false;
         if (/^\s*(\.\.\.|…|# \.\.\.)\s*$/m.test(code)) return false;          // partial snippet
         if (/^\s*(>>>|\$ |pip install)/m.test(code)) return false;               // console transcript / shell
-        return true;
+        // has to produce something visible
+        return /\bprint\s*\(|plt\.|\.plot\(|savefig\(|\.save\(|display\(|\.show\(|to_csv\(|\bsave\(/.test(code);
     }
     // A preview of index.html also gets the other files of the same answer (style.css, script.js…) inlined.
     function withSiblingFiles(html, pre) {
@@ -1174,7 +1185,8 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         saveCurrentChat();
         setMode(um.mode || null, true);
         userInput.value = text || '';
-        const wait = lastSend ? Math.max(0, COOLDOWN_MS - (Date.now() - lastSend)) : 0;   // respect the send cooldown
+        const wait = stopWait();   // after a stop, the same short wait as the send button
+        if (wait) showStopWait();
         setTimeout(handleSend, wait ? wait + 50 : 0);
     }
     function openLightbox(src) {
@@ -1586,41 +1598,50 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         } catch (e) { return null; }
     }
 
+    // Sending rule: no timer between normal messages — a new message simply waits until the answer is finished.
+    // Only "stop and send again" has a short wait (longer if someone keeps stopping), so answers can't be spammed.
+    let lastStop = 0, stopTicker = null;
+    const stopTimes = [];
+    function stopWait() {
+        if (!lastStop) return 0;
+        const now = Date.now();
+        while (stopTimes.length && now - stopTimes[0] > 60000) stopTimes.shift();
+        const cd = stopTimes.length >= 5 ? 15000 : stopTimes.length >= 3 ? 8000 : 3000;
+        return Math.max(0, cd - (now - lastStop));
+    }
+    function showStopWait() {
+        clearInterval(stopTicker);
+        const tick = () => {
+            const w = stopWait();
+            if (!w || processing) { clearInterval(stopTicker); stopTicker = null; sendButton.disabled = false; if (!processing) sendButton.textContent = t('send'); cooldownSpan.style.display = 'none'; return; }
+            sendButton.disabled = true; sendButton.textContent = `${t('send')} · ${Math.ceil(w / 1000)}`;
+        };
+        tick(); stopTicker = setInterval(tick, 250);
+    }
     function canSend() {
-        const diff = Date.now() - lastSend;
-        if (lastSend && diff < COOLDOWN_MS) {
-            cooldownSpan.textContent = Math.ceil((COOLDOWN_MS - diff) / 1000) + 's';
-            cooldownSpan.style.display = 'inline';
-            setTimeout(() => { cooldownSpan.style.display = 'none'; }, COOLDOWN_MS - diff);
-            return false;
-        }
+        if (stopWait()) { showStopWait(); return false; }
         return true;
     }
     function setProcessing(on) {
         processing = on;
         sendButton.classList.toggle('is-stop', on);
         sendButton.textContent = on ? t('stop') : t('send');
+        if (on) sendButton.disabled = false;
         typingIndicator.style.visibility = on ? 'visible' : 'hidden';
+        if (!on && stopWait()) showStopWait();   // answer was stopped → short wait shown on the button
     }
     let stopAgent = null;
-    function stopGeneration() { if (stopAgent) stopAgent(); if (abortCtl) { try { abortCtl.abort(); } catch (e) {} } }
+    function stopGeneration() {
+        if (processing) { lastStop = Date.now(); stopTimes.push(lastStop); }
+        if (stopAgent) stopAgent(); if (abortCtl) { try { abortCtl.abort(); } catch (e) {} }
+    }
 
     async function handleSend() {
         if (processing) { stopGeneration(); return; }
         const text = userInput.value.trim();
         if (!text && !files.length && !(resendCtx && (resendCtx.prefix || resendCtx.attachments))) { resendCtx = null; return; }
         if (text.length > 40000) { toast(t('tooLong'), 'error'); return; }
-        if (!canSend()) return;
-        // anti-spam (the server has its own per-IP limits too)
-        if (window.NexusRate) {
-            const R = window.NexusRate;
-            const checks = [['msg', 12, 60]];
-            if (activeMode === 'visual') checks.push(['visual', 8, 300]);
-            if (activeMode === 'doc') checks.push(['doc', 8, 300]);
-            const wait = Math.max(0, ...checks.map(c => R.check(...c)));
-            if (wait) { toast(t('slowDown', wait), 'error'); return; }
-            checks.forEach(c => R.hit(c[0], c[2]));
-        }
+        if (!canSend()) return;   // only after "stop": a short wait (no timers between normal messages)
         if (isGuestUser() && getGuestMsgCount() >= GUEST_MSG_LIMIT) { showGuestLockModal(t('fLimit', GUEST_MSG_LIMIT)); return; }
         if (files.some(f => f.status === 'loading')) { toast(t('filesProcessing')); return; }
         const failed = files.filter(f => f.status === 'error');
@@ -2233,7 +2254,15 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
 
     // ============================================================ EVENTS
     sendButton.addEventListener('click', handleSend);
-    userInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); handleSend(); } });
+    userInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            // while an answer is being written Enter does NOT stop it and does not send: the text waits in the box
+            if (processing) { toast(LANG.base === 'tr' ? 'Cevap bitince gönderebilirsin (durdurmak için Durdur).' : 'You can send when the answer is finished (or press Stop).'); return; }
+            if (sendButton.disabled) return;
+            handleSend();
+        }
+    });
     userInput.addEventListener('input', function () { this.style.height = 'auto'; this.style.height = Math.min(this.scrollHeight, 200) + 'px'; });
     $('newChatButton').addEventListener('click', () => { if (processing) stopGeneration(); createNewChat(); closeSidebar(); userInput.focus(); });
 
