@@ -1950,3 +1950,6 @@ html[dir="rtl"] .message.user .msg-content { align-items: flex-start; }
 
 /* ===== v6.2 — composer placeholder stays on one line ===== */
 #userInput::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ===== v6.3 — voice chat: spoken sentence, scrollable ===== */
+.vo-text { max-height: 28vh; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; -webkit-overflow-scrolling: touch; }

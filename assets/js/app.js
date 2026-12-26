@@ -1707,8 +1707,8 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         const chatDocs = await getChatDocs(currentChatId);
         if (chatDocs.length) extra += docExcerptText(chatDocs, text || 'summary');
         // (the attachment list is already cleared above → use sentFiles)
-        const docSearch = needsDocResearch(text, mode, sentFiles);
-        const doSearch = !!text && mode !== 'visual' && mode !== 'code' && agentPerms().search !== false && (mode === 'search' || docSearch || (!sentFiles.length && !chatDocs.length && assistantAutoSearch() && needsAutoSearch(text)));
+        const docSearch = !voiceOn && needsDocResearch(text, mode, sentFiles);
+        const doSearch = !!text && mode !== 'visual' && mode !== 'code' && agentPerms().search !== false && (mode === 'search' || docSearch || (!sentFiles.length && !chatDocs.length && assistantAutoSearch() && (voiceOn ? voiceNeedsSearch(text) : needsAutoSearch(text))));
         if (doSearch) {
             body.innerHTML = `<div class="web-search-badge"><svg width="12" height="12"><use href="#icon-search"/></svg> ${esc(t('searching'))}</div>`;
             const query = docSearch && !(mode === 'search') ? docQuery(text) : await searchQueryFor(text);
@@ -1723,7 +1723,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         }
         // creation requests: expand the user's short prompt into a detailed brief first (shown to the user)
         let enhanced = null;
-        const enhKind = enhanceKind(text, mode, sentFiles);
+        const enhKind = voiceOn ? null : enhanceKind(text, mode, sentFiles);
         if (enhKind) {
             body.innerHTML = (sources ? sourcesHtml(sources) : '') + `<span class="reasoning-note">${esc(LANG.base === 'tr' ? 'İsteğin geliştiriliyor…' : 'Improving your prompt…')}</span>`;
             enhanced = await enhanceRequest(text, enhKind, sentFiles);
@@ -1731,8 +1731,9 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             body.innerHTML = (sources ? sourcesHtml(sources) : '') + `<span class="reasoning-note">${esc(t('thinking'))}</span>`;
         }
         if (mode) extra += `\n\n[Nexus: ${MODE_NOTE[mode]}]`;
+        if (voiceOn) extra += '\n\n[VOICE CHAT — this answer is read aloud: 1-4 short spoken sentences in plain text. No markdown, tables, headings, bold, lists, code or emojis. Offer more detail only if the user asks.]';
         // a document asked for without the document mode still gets the long output budget (full reports are big)
-        const M = MODES[mode] || (RE_DOC.test(text || '') && !sentFiles.length ? { tokens: 16000 } : {});
+        const M = voiceOn ? { tokens: 1500, reasoning: 'low' } : MODES[mode] || (RE_DOC.test(text || '') && !sentFiles.length ? { tokens: 16000 } : {});
 
         const assistant = { role: 'assistant', content: '', sources, ts: Date.now(), runs: [], mode: mode || undefined, enhanced: enhanced || undefined, _live: true };
         let full = '';
@@ -1756,7 +1757,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                 const apiMessages = buildApiMessages(extra, round && full ? { ...assistant, content: full } : null, roundNotes);
                 const before = full;
                 try {
-                    await streamRound(apiMessages, M, mode, delta => { full += delta; if (!raf) raf = requestAnimationFrame(paint); });
+                    await streamRound(apiMessages, M, mode, delta => { full += delta; if (!raf) raf = requestAnimationFrame(paint); if (voiceOn) voiceStream(full); });
                 } catch (e) {
                     if (agentStopped) throw e;
                     if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -2749,7 +2750,91 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         vEmpty = 0;
         vSend(said);
     }
-    // Speech output: Nexus' natural voices (neural voice from /api/tts, then the on-device voices); the device voice only without them.
+    // Only questions that need live information are searched in voice chat (searching makes the answer slow and long).
+    const VOICE_SEARCH_RE = /hava durumu|hava nasil|kac derece|yagmur yagacak|dolar|euro|sterlin|doviz|altin|borsa|bitcoin|kripto|mac sonucu|maci kac|skor|puan durumu|son dakika|haberler|gundem|bugun ne oldu|weather|forecast|exchange rate|stock price|price of|score|news today/;
+    const voiceNeedsSearch = text => VOICE_SEARCH_RE.test(fold(text));
+    // Speech output while the answer is still being written (like ChatGPT): every finished sentence is turned into
+    // speech (Nexus' voices: neural voice from /api/tts, then the on-device voice) and played in order.
+    let vPlayCtx = null, vSrc = null, vQueue = null;
+    function vSpeakable(full) {
+        let t = String(full || '');
+        t = t.replace(/```[\s\S]*?```/g, ' ');                 // finished code / tool blocks
+        const open = t.indexOf('```'); if (open >= 0) t = t.slice(0, open);   // unfinished block: wait
+        return t.split('\n').filter(l => !/^\s*\|/.test(l) && !/^\s*[-=]{3,}\s*$/.test(l)).join('\n')
+            .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, ' ')
+            .replace(/^\s*#{1,6}\s*/gm, '').replace(/^\s*[-*+•]\s+/gm, '').replace(/[*_`>#|~]/g, '')
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '');
+    }
+    function vNewQueue(gen) {
+        const q = { gen, done: 0, items: [], waiters: [], closed: false, shown: '' };
+        q.push = text => { const s = text.replace(/\s+/g, ' ').trim(); if (s && /[\p{L}\p{N}]/u.test(s)) { q.items.push({ text: s, audio: null }); q.kick(); } };
+        q.kick = () => { const w = q.waiters.shift(); if (w) w(); };
+        return q;
+    }
+    function vSynth(text) {
+        // → AudioBuffer (Nexus voices) or null (then the device voice is used for this sentence)
+        if (!window.NexusTTS || !window.NexusTTS.synth) return Promise.resolve(null);
+        return window.NexusTTS.synth(text, { lang: LANG.base })
+            .then(r => new Promise(res => { try { const p = vPlayCtx.decodeAudioData(r.wav.slice(0), res, () => res(null)); if (p && p.then) p.then(res, () => res(null)); } catch (e) { res(null); } }))
+            .catch(() => null);
+    }
+    function vPlayBuffer(buf, gen) {
+        return new Promise(res => {
+            if (gen !== vGen || !voiceOn) return res();
+            try {
+                const src = vPlayCtx.createBufferSource(); src.buffer = buf; src.connect(vPlayCtx.destination);
+                vSrc = src; src.onended = () => { if (vSrc === src) vSrc = null; res(); };
+                src.start();
+            } catch (e) { res(); }
+        });
+    }
+    function vSayDevice(text, gen) {
+        return new Promise(res => {
+            if (gen !== vGen || !voiceOn || !('speechSynthesis' in window)) return res();
+            const u = new SpeechSynthesisUtterance(text); u.lang = LANG.tag;
+            try { const v = vSystemVoice(); if (v) u.voice = v; } catch (e) { }
+            const guard = setTimeout(res, 2500 + text.length * 110);
+            u.onend = u.onerror = () => { clearTimeout(guard); res(); };
+            try { speechSynthesis.speak(u); } catch (e) { clearTimeout(guard); res(); }
+        });
+    }
+    // plays the queue in order; the next sentence is prepared while the current one plays
+    async function vPlayer(q) {
+        let i = 0;
+        for (;;) {
+            if (q.gen !== vGen || !voiceOn) return;
+            if (i >= q.items.length) { if (q.closed) return; await new Promise(r => q.waiters.push(r)); continue; }
+            const it = q.items[i];
+            if (!it.audio) it.audio = vSynth(it.text);
+            const nx = q.items[i + 1]; if (nx && !nx.audio) nx.audio = vSynth(nx.text);
+            const buf = await it.audio;
+            if (q.gen !== vGen || !voiceOn) return;
+            vSet('speaking', it.text);
+            if (buf) await vPlayBuffer(buf, q.gen); else await vSayDevice(it.text, q.gen);
+            i++;
+        }
+    }
+    // called with the whole answer so far, on every streamed piece
+    function voiceStream(full) {
+        const q = vQueue; if (!q || q.gen !== vGen) return;
+        const sp = vSpeakable(full);
+        const rest = sp.slice(q.done);
+        // finished sentences: up to the last . ! ? … : or line break that is followed by more text
+        const re = /[.!?…:;]+(?=\s)|\n+/g; let m, cut = -1;
+        while ((m = re.exec(rest))) cut = m.index + m[0].length;
+        if (cut < 0) return;
+        const chunk = rest.slice(0, cut);
+        if (chunk.replace(/\s+/g, ' ').trim().length < 25 && q.items.length) return;   // tiny piece: wait for more
+        q.done += cut;
+        let acc = '';                                                                     // merge very short sentences
+        for (const s of chunk.match(/[^.!?…:;\n]+[.!?…:;]*/g) || [chunk]) { acc = (acc + ' ' + s).trim(); if (acc.length >= 40) { q.push(acc); acc = ''; } }
+        if (acc) q.push(acc);
+    }
+    function voiceFinish(full) {
+        const q = vQueue; if (!q) return;
+        const sp = vSpeakable(full);
+        q.push(sp.slice(q.done)); q.done = sp.length; q.closed = true; q.kick();
+    }
     function vSystemVoice() {
         if (!('speechSynthesis' in window)) return null;
         const vs = speechSynthesis.getVoices() || [];
@@ -2757,54 +2842,32 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         const same = vs.filter(v => (v.lang || '').toLowerCase().replace('_', '-').split('-')[0] === base);
         return same.find(v => /natural|neural|online|premium|enhanced|google/i.test(v.name)) || same.find(v => v.localService) || same[0] || null;
     }
-    function vSentences(text) { return (String(text).match(/[^.!?…\n]+[.!?…]*/g) || [text]).map(s => s.trim()).filter(Boolean); }
-    async function vSpeak(text, gen) {
-        const clean = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#*_`>|~]/g, ' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
-        if (!clean) return;
-        if (window.NexusTTS) {
-            try { await window.NexusTTS.speak(clean, { fallbackLang: LANG.base }); } catch (e) { }
-            const t0 = Date.now();
-            while (gen === vGen && voiceOn && (window.NexusTTS.speaking || Date.now() - t0 < 800)) await new Promise(r => setTimeout(r, 150));
-            return;
-        }
-        const voice = vSystemVoice();
-        {
-            if (!('speechSynthesis' in window)) return;
-            speechSynthesis.cancel();
-            for (const s of vSentences(clean.slice(0, 2500))) {          // sentence by sentence: Chrome cuts long utterances off
-                if (gen !== vGen || !voiceOn) return;
-                await new Promise(res => {
-                    const u = new SpeechSynthesisUtterance(s); u.lang = LANG.tag; try { if (voice) u.voice = voice; } catch (e) { }
-                    const guard = setTimeout(res, 2500 + s.length * 110);   // onend is not always fired
-                    u.onend = u.onerror = () => { clearTimeout(guard); res(); };
-                    try { speechSynthesis.speak(u); } catch (e) { clearTimeout(guard); res(); }
-                });
-            }
-        }
-    }
     async function vSend(text) {
         if (!voiceOn) return;
         const gen = ++vGen;
         vSet('thinking', text);
         if (processing) { await new Promise(r => { const iv = setInterval(() => { if (!processing) { clearInterval(iv); r(); } }, 300); }); }
+        const q = vNewQueue(gen); vQueue = q;
+        const playing = vPlayer(q);
         userInput.value = text;
         await handleSend();
         if (gen !== vGen || !voiceOn) return;
         const last = messages[messages.length - 1];
-        if (!last || last.role !== 'assistant') { vListen(); return; }
-        const reply = plainText(last.content);
-        vSet('speaking', reply.length > 260 ? reply.slice(0, 260) + '…' : reply);
-        try { await vSpeak(reply, gen); } catch (e) { }
+        voiceFinish(last && last.role === 'assistant' ? last.content : '');
+        await playing;
+        if (vQueue === q) vQueue = null;
         if (gen === vGen && voiceOn) vListen();
     }
-    function vInterrupt() { vGen++; stopSpeaking(); try { speechSynthesis.cancel(); } catch (e) { } }
+    function vInterrupt() { vGen++; vQueue = null; try { vSrc && vSrc.stop(); } catch (e) { } vSrc = null; stopSpeaking(); try { speechSynthesis.cancel(); } catch (e) { } }
     function openVoice() {
         if (voiceOn) return;
         if (processing) { toast(L('Cevap bitince sesli sohbeti başlatabilirsin.', 'Wait for the answer to finish.')); return; }
         if (!voiceSupported()) { toast(L('Bu tarayıcı mikrofon kaydını desteklemiyor. Chrome, Safari, Edge veya Firefox\'un güncel sürümünü kullan.', 'This browser cannot record audio.'), 'error'); return; }
         voiceOn = true; vEmpty = 0;
         // unlock speech output inside this tap (iPhone/Safari only allow it after a user gesture)
-        try { window.NexusTTS && window.NexusTTS.unlock(); speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.getVoices(); } catch (e) { }
+        try { if (!vPlayCtx || vPlayCtx.state === 'closed') vPlayCtx = new (window.AudioContext || window.webkitAudioContext)(); vPlayCtx.resume(); const sb = vPlayCtx.createBufferSource(); sb.buffer = vPlayCtx.createBuffer(1, 1, 22050); sb.connect(vPlayCtx.destination); sb.start(0); } catch (e) { }
+        try { window.NexusTTS && window.NexusTTS.synth && window.NexusTTS.synth(L('Merhaba.', 'Hello.'), { lang: LANG.base }).catch(() => { }); } catch (e) { }   // load the voice while the user talks
+        try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.getVoices(); } catch (e) { }
         vOverlay = document.createElement('div'); vOverlay.className = 'voice-overlay';
         vOverlay.innerHTML = `<div class="vo-top">${esc(L('Sesli sohbet', 'Voice chat'))}</div>
             <button type="button" class="vo-orb" aria-label="${esc(L('Konuş', 'Talk'))}"><span></span><span></span><span></span></button>
