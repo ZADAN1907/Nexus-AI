@@ -2778,14 +2778,18 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             .then(r => new Promise(res => { try { const p = vPlayCtx.decodeAudioData(r.wav.slice(0), res, () => res(null)); if (p && p.then) p.then(res, () => res(null)); } catch (e) { res(null); } }))
             .catch(() => null);
     }
-    function vPlayBuffer(buf, gen) {
+    // → false when audio cannot play here (blocked audio output); then the device voice says the sentence
+    async function vPlayBuffer(buf, gen) {
+        if (gen !== vGen || !voiceOn) return true;
+        if (vPlayCtx.state !== 'running') { try { await Promise.race([vPlayCtx.resume(), new Promise(r => setTimeout(r, 400))]); } catch (e) { } }
+        if (vPlayCtx.state !== 'running') return false;
         return new Promise(res => {
-            if (gen !== vGen || !voiceOn) return res();
             try {
                 const src = vPlayCtx.createBufferSource(); src.buffer = buf; src.connect(vPlayCtx.destination);
-                vSrc = src; src.onended = () => { if (vSrc === src) vSrc = null; res(); };
+                const guard = setTimeout(() => res(true), (buf.duration + 1.5) * 1000);   // never wait forever
+                vSrc = src; src.onended = () => { clearTimeout(guard); if (vSrc === src) vSrc = null; res(true); };
                 src.start();
-            } catch (e) { res(); }
+            } catch (e) { res(false); }
         });
     }
     function vSayDevice(text, gen) {
@@ -2810,7 +2814,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             const buf = await it.audio;
             if (q.gen !== vGen || !voiceOn) return;
             vSet('speaking', it.text);
-            if (buf) await vPlayBuffer(buf, q.gen); else await vSayDevice(it.text, q.gen);
+            if (!(buf && await vPlayBuffer(buf, q.gen))) await vSayDevice(it.text, q.gen);
             i++;
         }
     }
