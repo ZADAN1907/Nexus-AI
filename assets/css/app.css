@@ -1863,3 +1863,5 @@ html[dir="rtl"] .message.user .msg-content { align-items: flex-start; }
     .sidebar-close:hover, .sidebar-close:active { background: var(--surface2); color: var(--text); }
     body.sb-open .sidebar-toggle { display: none !important; }
 }
+/* v5.9.4 — menu button vertically centred on the 52px header */
+.sidebar-toggle { top: 6px; }
