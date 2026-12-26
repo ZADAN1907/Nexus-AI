@@ -30,6 +30,17 @@
         vi: { female: [], male: [P('vi', 'vi_VN', 'vais1000', 'medium')] },
         ja: { female: [], male: [] }   // Piper's Japanese voice needs a Japanese phonemizer: system voice
     };
+    // Microsoft neural voices (Azure AI Speech via /api/tts, when the site owner has added a key): used first when available.
+    const CLOUD = {
+        tr: ['tr-TR-EmelNeural', 'tr-TR-AhmetNeural'], en: ['en-US-AvaNeural', 'en-US-AndrewNeural'], de: ['de-DE-KatjaNeural', 'de-DE-ConradNeural'],
+        fr: ['fr-FR-DeniseNeural', 'fr-FR-HenriNeural'], es: ['es-ES-ElviraNeural', 'es-ES-AlvaroNeural'], it: ['it-IT-ElsaNeural', 'it-IT-DiegoNeural'],
+        pt: ['pt-BR-FranciscaNeural', 'pt-BR-AntonioNeural'], ru: ['ru-RU-SvetlanaNeural', 'ru-RU-DmitryNeural'], ar: ['ar-SA-ZariyahNeural', 'ar-SA-HamedNeural'],
+        zh: ['zh-CN-XiaoxiaoNeural', 'zh-CN-YunxiNeural'], ja: ['ja-JP-NanamiNeural', 'ja-JP-KeitaNeural'], ko: ['ko-KR-SunHiNeural', 'ko-KR-InJoonNeural'],
+        nl: ['nl-NL-ColetteNeural', 'nl-NL-MaartenNeural'], pl: ['pl-PL-ZofiaNeural', 'pl-PL-MarekNeural'], uk: ['uk-UA-PolinaNeural', 'uk-UA-OstapNeural'],
+        hi: ['hi-IN-SwaraNeural', 'hi-IN-MadhurNeural'], fa: ['fa-IR-DilaraNeural', 'fa-IR-FaridNeural'], vi: ['vi-VN-HoaiMyNeural', 'vi-VN-NamMinhNeural'],
+        az: ['az-AZ-BanuNeural', 'az-AZ-BabekNeural']
+    };
+    let cloudFails = 0;   // after 2 failures in a row the on-device voices are used for this visit
     const LANG_TAGS = { en: 'en-US', tr: 'tr-TR', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', it: 'it-IT', pt: 'pt-BR', ru: 'ru-RU', ar: 'ar-SA', zh: 'zh-CN', ja: 'ja-JP', ko: 'ko-KR', nl: 'nl-NL', pl: 'pl-PL', uk: 'uk-UA', hi: 'hi-IN', fa: 'fa-IR', vi: 'vi-VN' };
 
     // ---------------------------------------------------------------- language of a text
@@ -111,6 +122,10 @@
     // Ordered list of candidates for one text: [{engine:'kokoro'|'piper'|'system', ...}]
     async function plan(lang, p) {
         const out = [];
+        if (p.engine !== 'system' && CLOUD[lang] && cloudFails < 2) {
+            const [f, m] = CLOUD[lang];
+            out.push({ engine: 'cloud', voice: p.gender === 'male' ? m : f, sameGender: true });
+        }
         if (p.engine !== 'system') {
             const table = VOICES[lang] || { female: [], male: [] };
             const other = p.gender === 'male' ? 'female' : 'male';
@@ -152,6 +167,19 @@
 
     // ---------------------------------------------------------------- synthesis
     async function synthOne(c, text, p) {
+        if (c.engine === 'cloud') {
+            const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 15000);
+            try {
+                const r = await fetch((window.NEXUS_API_BASE || '') + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
+                    body: JSON.stringify({ text, voice: c.voice, rate: Math.round(((p.speed || 1) - 1) * 100) }) });
+                if (!r.ok) { if (r.status === 503 || r.status === 401) cloudFails = 99; throw new Error('tts HTTP ' + r.status); }   // no key on the server: on-device voices for this visit
+                const ab = await r.arrayBuffer();
+                const audio = await new Promise((res, rej) => { const q = audioCtx().decodeAudioData(ab, res, rej); if (q && q.then) q.then(res, rej); });
+                cloudFails = 0;
+                return { pcm: audio.getChannelData(0).slice(), sr: audio.sampleRate };
+            } catch (e) { cloudFails++; throw e; }
+            finally { clearTimeout(tm); }
+        }
         if (c.engine === 'kokoro') {
             status('tts.kokoro', 'running');
             const r = await call('kokoro', { voice: c.voice, text, speed: p.speed }, () => status('tts.kokoro', 'loading'));
@@ -218,7 +246,7 @@
                 return;
             } catch (e) {
                 console.warn('[tts]', c.engine, e && e.message);
-                status(c.engine === 'kokoro' ? 'tts.kokoro' : 'tts.piper', 'error', String(e && e.message || e).slice(0, 120));
+                if (c.engine !== 'cloud') status(c.engine === 'kokoro' ? 'tts.kokoro' : 'tts.piper', 'error', String(e && e.message || e).slice(0, 120));
                 if (my !== token) return;
                 ci++;
             }
@@ -267,6 +295,7 @@
     }
 
     window.NexusTTS = {
+        unlock() { try { const ac = audioCtx(); ac.resume(); const b = ac.createBuffer(1, 1, 22050); const src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination); src.start(0); } catch (e) { } },
         speak, stop, synth, detect, prefs, setPrefs, voiceInfo, languages: Object.keys(VOICES),
         get speaking() { return playing.length > 0 || ('speechSynthesis' in window && speechSynthesis.speaking); },
         set onState(fn) { onState = fn; }
