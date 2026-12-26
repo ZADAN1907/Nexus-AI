@@ -14,6 +14,9 @@
     },
     "api/transcribe.js": {
       "maxDuration": 30
+    },
+    "api/tts.js": {
+      "maxDuration": 30
     }
   },
   "headers": [
@@ -78,7 +81,7 @@
       ]
     },
     {
-      "source": "/api/(chat|search|vision|transcribe)",
+      "source": "/api/(chat|search|vision|transcribe|tts)",
       "headers": [
         {
           "key": "Cache-Control",

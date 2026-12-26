@@ -1947,3 +1947,6 @@ html[dir="rtl"] .message.user .msg-content { align-items: flex-start; }
 .voice-overlay[data-state="hearing"] .vo-orb span:nth-child(3) { animation-delay: .7s; }
 .voice-overlay[data-state="transcribing"] .vo-orb { animation: orbThink 1s linear infinite; }
 .voice-overlay[data-state="error"] .vo-status { color: #ef4444; max-width: 520px; line-height: 1.5; }
+
+/* ===== v6.2 — composer placeholder stays on one line ===== */
+#userInput::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

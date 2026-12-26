@@ -138,9 +138,12 @@
         micButton.title = t('listening').replace('…', '');
         updatePlaceholder();
     }
+    const SHORT_PH = { tr: 'Mesaj yaz', en: 'Message', de: 'Nachricht', fr: 'Message', es: 'Mensaje', pt: 'Mensagem', it: 'Messaggio', ru: 'Сообщение', ar: 'رسالة', zh: '发消息', ja: 'メッセージ', ko: '메시지' };
     function updatePlaceholder() {
-        userInput.placeholder = activeMode && MODES[activeMode] ? t(MODES[activeMode].ph) : t('placeholder');
+        const narrow = window.innerWidth < 600;
+        userInput.placeholder = activeMode && MODES[activeMode] ? t(MODES[activeMode].ph) : (narrow && SHORT_PH[LANG.base]) || t('placeholder');
     }
+    window.addEventListener('resize', () => { if (!isListening) updatePlaceholder(); });
 
     // ------------------------------------------------------ system prompt
     const REGION_CURRENCY = { TR: 'TRY', US: 'USD', GB: 'GBP', DE: 'EUR', FR: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR', AT: 'EUR', PT: 'EUR', FI: 'EUR', IE: 'EUR', BE: 'EUR', GR: 'EUR', JP: 'JPY', CN: 'CNY', RU: 'RUB', IN: 'INR', KR: 'KRW', BR: 'BRL', AZ: 'AZN', SA: 'SAR', AE: 'AED', CH: 'CHF', CA: 'CAD', AU: 'AUD', MX: 'MXN', PL: 'PLN', UA: 'UAH', EG: 'EGP' };
@@ -2682,7 +2685,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (vCtx) { try { vCtx.close(); } catch (e) { } vCtx = null; }
         vAnalyser = null;
     }
-    // Record one utterance: starts when the user speaks, ends after ~1.1 s of silence (or 30 s). Resolves with a Blob or null.
+    // Record one utterance: starts when the user speaks, ends after ~1.3 s of silence (or 30 s). Resolves with a Blob or null.
     function vRecordUtterance(gen) {
         return new Promise(resolve => {
             const mime = vMime();
@@ -2708,7 +2711,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                 const loud = rms > Math.max(0.012, noise * 2.2);
                 vLevel(loud ? rms : rms * 0.4);
                 if (loud) { speechMs += dt; silentSince = 0; if (!spoke && speechMs > 120) { spoke = true; vSet('hearing', ''); } }
-                else if (spoke) { silentSince = silentSince || now; if (now - silentSince > 1100) { finish(); return; } }
+                else if (spoke) { silentSince = silentSince || now; if (now - silentSince > 1300) { finish(); return; } }
                 if (!spoke && now - t0 > 8000) { finish(); return; }           // nothing said
                 if (now - t0 > 30000) { finish(); return; }                    // one turn is at most 30 s
                 vRaf = requestAnimationFrame(tick);
@@ -2746,7 +2749,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         vEmpty = 0;
         vSend(said);
     }
-    // Speech output: the device voice (instant, no download) when it has one for the language, otherwise Nexus' on-device voice.
+    // Speech output: Nexus' natural voices (neural voice from /api/tts, then the on-device voices); the device voice only without them.
     function vSystemVoice() {
         if (!('speechSynthesis' in window)) return null;
         const vs = speechSynthesis.getVoices() || [];
@@ -2758,8 +2761,14 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     async function vSpeak(text, gen) {
         const clean = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#*_`>|~]/g, ' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
         if (!clean) return;
+        if (window.NexusTTS) {
+            try { await window.NexusTTS.speak(clean, { fallbackLang: LANG.base }); } catch (e) { }
+            const t0 = Date.now();
+            while (gen === vGen && voiceOn && (window.NexusTTS.speaking || Date.now() - t0 < 800)) await new Promise(r => setTimeout(r, 150));
+            return;
+        }
         const voice = vSystemVoice();
-        if (voice || !window.NexusTTS) {
+        {
             if (!('speechSynthesis' in window)) return;
             speechSynthesis.cancel();
             for (const s of vSentences(clean.slice(0, 2500))) {          // sentence by sentence: Chrome cuts long utterances off
@@ -2771,11 +2780,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
                     try { speechSynthesis.speak(u); } catch (e) { clearTimeout(guard); res(); }
                 });
             }
-            return;
         }
-        try { await window.NexusTTS.speak(clean, { fallbackLang: LANG.base }); } catch (e) { }
-        const t0 = Date.now();
-        while (gen === vGen && voiceOn && (window.NexusTTS.speaking || Date.now() - t0 < 600)) await new Promise(r => setTimeout(r, 200));
     }
     async function vSend(text) {
         if (!voiceOn) return;
@@ -2799,7 +2804,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (!voiceSupported()) { toast(L('Bu tarayıcı mikrofon kaydını desteklemiyor. Chrome, Safari, Edge veya Firefox\'un güncel sürümünü kullan.', 'This browser cannot record audio.'), 'error'); return; }
         voiceOn = true; vEmpty = 0;
         // unlock speech output inside this tap (iPhone/Safari only allow it after a user gesture)
-        try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.getVoices(); } catch (e) { }
+        try { window.NexusTTS && window.NexusTTS.unlock(); speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.getVoices(); } catch (e) { }
         vOverlay = document.createElement('div'); vOverlay.className = 'voice-overlay';
         vOverlay.innerHTML = `<div class="vo-top">${esc(L('Sesli sohbet', 'Voice chat'))}</div>
             <button type="button" class="vo-orb" aria-label="${esc(L('Konuş', 'Talk'))}"><span></span><span></span><span></span></button>

@@ -8,6 +8,9 @@ import { guard } from './_lib/guard.js';
 // Whisper sometimes "hears" these phrases in silence or noise (from subtitled videos it was trained on).
 const HALLUCINATIONS = /^(altyazı|alt yazı|abone ol|izlediğiniz için teşekkür|teşekkürler\.?$|thank you\.?$|thanks for watching|thank you for watching|please subscribe|subtitles by|untertitel|sous-titres|amara\.org|\.+$|you$)/i;
 
+// A short sample of everyday speech in the language steers Whisper toward natural spelling and punctuation.
+const PROMPTS = { tr: 'Merhaba, nasılsın? Teşekkür ederim, sağ ol. Bugün ne yapalım?', en: 'Hello, how are you? Thanks a lot.' };
+
 export default async function handler(req, res) {
   if (!(await guard(req, res, { name: 'transcribe', limits: [[20, 60], [300, 3600], [1500, 86400]], maxBytes: 4000000 }))) return;
 
@@ -30,7 +33,7 @@ export default async function handler(req, res) {
   const ext = mime.includes('mp4') || mime.includes('m4a') || mime.includes('aac') ? 'm4a' : mime.includes('ogg') ? 'ogg' : mime.includes('wav') ? 'wav' : mime.includes('mpeg') ? 'mp3' : 'webm';
   const lang = /^[a-z]{2}$/.test(body.lang || '') ? body.lang : '';
 
-  const models = [...new Set([process.env.GROQ_STT_MODEL, 'whisper-large-v3-turbo', 'whisper-large-v3'].filter(Boolean))];
+  const models = [...new Set([process.env.GROQ_STT_MODEL, 'whisper-large-v3', 'whisper-large-v3-turbo'].filter(Boolean))];
   let lastErr = '';
   for (const model of models) {
     try {
@@ -40,6 +43,7 @@ export default async function handler(req, res) {
       fd.append('response_format', 'json');
       fd.append('temperature', '0');
       if (lang) fd.append('language', lang);
+      if (PROMPTS[lang]) fd.append('prompt', PROMPTS[lang]);
       const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}` },
