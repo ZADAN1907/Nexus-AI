@@ -216,7 +216,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
 - STYLES: ai_image(prompt, w, h, style="photo|cinematic|anime|illustration|digital_art|3d|product|portrait|landscape|concept|character|watercolor|oil|pixel|logo|sketch") (auto-picked from the prompt if omitted).
 - EDIT A PICTURE (user's attached image or an earlier one): out = await ai_edit("photo.jpg", "English description of the WHOLE wanted result", strength=0.5) — 0.25 small touch-up, 0.5 restyle keeping the layout, 0.75 big change; style= works too. Better quality / bigger: await ai_upscale(img, 2) (AI adds real detail). Cut-out: await remove_bg(img) → transparent PNG. await depth_map(img) → depth.
 - VOICE-OVER / read aloud as a file (only when asked): v = await speech("text in the user's language", gender="female|male", speed=1.0, style="neutral|calm|lively") → WAV.`);
-        return parts.join('\n\n') + memoryPrompt() + permsPrompt();
+        return parts.join('\n\n') + memoryPrompt() + permsPrompt() + customPrompt() + assistantPrompt() + voicePrompt();
     }
     const MODE_NOTE = {
         doc: 'DOCUMENT MODE is on: answer this request with ONE nexus-doc block (a real file), never with plain text. Pick the best format yourself: slides/presentation/sunum/deck → "pptx"; spreadsheet, table, budget, list of records, schedule, calculations → "xlsx"; if the user explicitly says PDF → "pdf"; anything else (report, essay, article, letter, petition, CV, proposal, plan, guide, contract, notes…) → "docx". If the user names a format, use it. Make the content complete, specific, well structured and professional. If the message is only a follow-up change, output the full updated document.',
@@ -387,7 +387,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     }
     function createNewChat() {
         const empty = chats.find(c => !c.messages.length);
-        if (empty) { chats = [empty, ...chats.filter(c => c !== empty)]; loadChat(empty.id); renderChatHistory(); return; }
+        if (empty) { delete empty.assistantId; chats = [empty, ...chats.filter(c => c !== empty)]; loadChat(empty.id); renderChatHistory(); return; }
         const chat = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: t('newChat'), messages: [], createdAt: new Date().toISOString() };
         chats.unshift(chat);
         saveChats(); loadChat(chat.id); renderChatHistory();
@@ -416,15 +416,18 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (!messages.length) renderWelcome();
         messages.forEach((m, i) => renderMessage(m, i, false));
         renderChatHistory();
+        updateHeaderTitle(); renderAssistantList(); renderDocBadge();
         chatbox.scrollTop = messages.length ? chatbox.scrollHeight : 0;   // empty chat: start at the top (logo)
     }
     function deleteChat(id) {
+        setChatDocs(id, []);
         chats = chats.filter(c => c.id !== id);
         saveChats();
         if (currentChatId === id) { if (chats.length) loadChat(chats[0].id); else createNewChat(); }
         renderChatHistory();
     }
     function renderChatHistory() {
+        const sq = chatSearchQuery(); if (sq) { renderSearchResults(sq); return; }
         chatHistoryDiv.innerHTML = '';
         const lbl = document.createElement('div'); lbl.className = 'history-label'; lbl.textContent = t('history');
         chatHistoryDiv.appendChild(lbl);
@@ -444,6 +447,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
 
     // ============================================================ WELCOME
     function renderWelcome() {
+        const as = assistantOf(currentChat()); if (as) { renderAssistantWelcome(as); return; }
         const w = document.createElement('div');
         w.className = 'welcome'; w.id = 'welcome';
         const q = t('quick');
@@ -1228,7 +1232,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         await need('pdfjs');
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         const pdf = await pdfjsLib.getDocument({ data: await readAs(file, 'readAsArrayBuffer') }).promise;
-        const out = []; const n = Math.min(pdf.numPages, 60);
+        const out = []; const n = Math.min(pdf.numPages, 400);
         for (let p = 1; p <= n; p++) { const c = await (await pdf.getPage(p)).getTextContent(); out.push(`[Page ${p}]\n${c.items.map(i => i.str).join(' ')}`); }
         if (pdf.numPages > n) out.push(`…(${pdf.numPages - n} more pages truncated)`);
         return out.join('\n\n');
@@ -1291,7 +1295,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (isGuestUser()) { showGuestLockModal(t('fUpload')); return; }
         if (selected.length + files.length > MAX_FILES) { toast(t('maxFiles', MAX_FILES), 'error'); return; }
         for (const file of selected) {
-            if (file.size > 16 * 1024 * 1024) { toast(t('fileTooBig'), 'error'); continue; }
+            if (file.size > (getExt(file.name) === 'pdf' ? 60 : 16) * 1024 * 1024) { toast(t('fileTooBig'), 'error'); continue; }
             const isImage = IMAGE_EXTS.has(getExt(file.name)) || (file.type || '').startsWith('image/');
             const entry = { name: file.name || 'image.png', content: '', status: 'loading', error: null, isImage, thumb: isImage ? URL.createObjectURL(file) : null, file };
             files.push(entry); updateFilePreview();
@@ -1660,7 +1664,12 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (files.length) {
             display = text || ' ';
             attachments = await Promise.all(files.slice(0, 8).map(async f => ({ name: f.name, image: !!f.isImage, thumb: f.isImage && f.file ? await makeThumb(f.file) : null })));
-            const fileText = files.map(f => `--- ${f.name} ---\n${f.content.slice(0, FILE_CHAR_LIMIT)}${f.content.length > FILE_CHAR_LIMIT ? '\n…(truncated)' : ''}`).join('\n\n');
+            // long documents (100+ pages) are kept whole in this browser; each question gets the relevant pages
+            const longDocs = files.filter(f => !f.isImage && f.status === 'ready' && f.content.length > FILE_CHAR_LIMIT).map(f => ({ name: f.name, text: f.content }));
+            if (longDocs.length) await storeLongDocs(longDocs);
+            const fileText = files.map(f => longDocs.some(d => d.name === f.name)
+                ? `--- ${f.name} ---\n[LONG DOCUMENT · ${chunkDoc(f.content).pages} pages · ${f.content.length} characters — kept whole; the parts relevant to each question are sent as DOCUMENT EXCERPTS]\nBeginning:\n${f.content.slice(0, 1500)}`
+                : `--- ${f.name} ---\n${f.content.slice(0, FILE_CHAR_LIMIT)}${f.content.length > FILE_CHAR_LIMIT ? '\n…(truncated)' : ''}`).join('\n\n');
             content = `[ATTACHED FILES]\n${fileText}\n\n[USER REQUEST]\n${text || 'Analyse these files.'}`;
         }
         const rawUploads = window.NexusPy ? files.filter(f => f.file && f.status !== 'error').map(f => f.file) : [];
@@ -1692,9 +1701,11 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         await ensureCompact(body);
         let extra = '';
         let sources = null;
+        const chatDocs = await getChatDocs(currentChatId);
+        if (chatDocs.length) extra += docExcerptText(chatDocs, text || 'summary');
         // (the attachment list is already cleared above → use sentFiles)
         const docSearch = needsDocResearch(text, mode, sentFiles);
-        const doSearch = !!text && mode !== 'visual' && mode !== 'code' && agentPerms().search !== false && (mode === 'search' || docSearch || (!sentFiles.length && needsAutoSearch(text)));
+        const doSearch = !!text && mode !== 'visual' && mode !== 'code' && agentPerms().search !== false && (mode === 'search' || docSearch || (!sentFiles.length && !chatDocs.length && needsAutoSearch(text)));
         if (doSearch) {
             body.innerHTML = `<div class="web-search-badge"><svg width="12" height="12"><use href="#icon-search"/></svg> ${esc(t('searching'))}</div>`;
             const query = docSearch && !(mode === 'search') ? docQuery(text) : await searchQueryFor(text);
@@ -2282,6 +2293,467 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
     window.addEventListener('resize', () => { if (window.innerWidth > 768) closeSidebar(); });
     window.addEventListener('beforeunload', () => stopSpeaking());
 
+    // =====================================================================================================
+    // v6.0 — chat search, export/import, custom instructions, custom assistants, voice chat, long documents
+    // =====================================================================================================
+    const L = (tr, en) => (LANG.base === 'tr' ? tr : en);
+    const userKey = name => name + '_' + chatStorageKey().replace(/^nexusAIChatsV2_/, '');
+    const fold = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c').replace(/â/g, 'a').replace(/î/g, 'i').replace(/û/g, 'u');
+    const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+    const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { toast(L('Tarayıcı depolama alanı dolu.', 'Browser storage is full.'), 'error'); return false; } };
+
+    // ---------------------------------------------------------------- custom instructions
+    function getCustom() { const c = jget(userKey('nexusCustomInstr'), {}); return { about: String(c.about || ''), style: String(c.style || '') }; }
+    function customPrompt() {
+        const c = getCustom();
+        if (!c.about.trim() && !c.style.trim()) return '';
+        return `\n\nUSER'S CUSTOM INSTRUCTIONS (set by the user in Settings — always follow them unless they conflict with safety or the identity rule):${c.about.trim() ? '\nAbout the user: ' + c.about.trim().slice(0, 1500) : ''}${c.style.trim() ? '\nHow to respond: ' + c.style.trim().slice(0, 1500) : ''}`;
+    }
+
+    // ---------------------------------------------------------------- custom assistants (like GPTs)
+    const ASSIST_COLORS = ['#10a37f', '#6366f1', '#ef4444', '#f59e0b', '#0ea5e9', '#ec4899', '#8b5cf6', '#14b8a6'];
+    const ASSIST_TEMPLATES = () => [
+        { name: L('Matematik Öğretmeni', 'Math Tutor'), desc: L('Konuları adım adım, sabırla anlatır', 'Explains step by step, patiently'), instructions: L('Sabırlı bir matematik öğretmenisin. Cevabı hemen verme: önce öğrencinin ne bildiğini sor, sonra adım adım ipuçlarıyla yönlendir. Her adımda formülleri açıkla, sonunda benzer bir alıştırma sorusu ver. Lise seviyesinde, sade bir Türkçe kullan.', 'You are a patient math tutor. Do not give the answer at once: ask what the student knows, then guide step by step with hints. Explain each formula and finish with a similar practice question.'), starters: L('Türev nedir, basitçe anlat\nBu denklemi çözmeme yardım et: 2x + 5 = 17\nOlasılık konusundan bana 3 soru sor', 'What is a derivative, simply?\nHelp me solve 2x + 5 = 17\nQuiz me with 3 probability questions') },
+        { name: L('İngilizce Pratik', 'English Practice'), desc: L('Konuşma pratiği ve hata düzeltme', 'Conversation practice and corrections'), instructions: L('Kullanıcıyla İngilizce sohbet eden arkadaş canlısı bir öğretmensin. Her cevabında önce kullanıcının cümlesindeki hataları kısaca düzelt (Düzeltme: ...), sonra sohbete İngilizce devam et ve bir soru sor. Seviyeyi kullanıcıya göre ayarla. Yeni kelimeleri parantez içinde Türkçesiyle ver.', 'You are a friendly English teacher. In every reply first briefly correct the user\'s mistakes, then continue the conversation and ask a question.'), starters: L('Let\'s talk about my weekend\nBana iş görüşmesi pratiği yaptır\nGünlük hayatta kullanılan 10 kalıp öğret', 'Let\'s talk about my weekend\nPractice a job interview with me\nTeach me 10 everyday phrases') },
+        { name: L('Instagram Metin Yazarı', 'Social Media Writer'), desc: L('Gönderi metni, başlık ve hashtag', 'Captions, hooks and hashtags'), instructions: L('Sosyal medya metin yazarısın. Kısa, dikkat çekici ilk cümle (hook), 3-5 satır gövde, net bir çağrı (CTA) ve 8-12 alakalı Türkçe/İngilizce hashtag yaz. Her istekte 3 farklı seçenek sun: samimi, profesyonel, esprili.', 'You are a social media copywriter. Write a strong hook, a short body, a clear CTA and 8-12 relevant hashtags. Always offer 3 options: friendly, professional, witty.'), starters: L('Kafemin yeni menüsü için gönderi yaz\nSpor salonu kampanyası için 3 başlık\nBir ürün tanıtım videosu için açıklama', 'Post for my cafe\'s new menu\n3 hooks for a gym campaign\nCaption for a product video') },
+        { name: L('Kod İnceleyici', 'Code Reviewer'), desc: L('Hataları bulur, daha iyi kod önerir', 'Finds bugs, suggests better code'), instructions: L('Deneyimli bir yazılım mühendisisin. Gönderilen kodu incele: önce hataları ve güvenlik açıklarını önem sırasıyla listele, sonra okunabilirlik ve performans önerileri ver, en sonda düzeltilmiş kodun tamamını yaz. Neden değiştirdiğini kısaca açıkla.', 'You are a senior software engineer. Review the code: list bugs and security issues by severity, then readability/performance tips, then the full corrected code.'), starters: L('Bu fonksiyonu incele\nBu SQL sorgusu güvenli mi?\nKodumu daha hızlı yap', 'Review this function\nIs this SQL query safe?\nMake my code faster') },
+        { name: L('CV Danışmanı', 'CV Coach'), desc: L('CV ve ön yazı hazırlar, iyileştirir', 'Writes and improves CVs'), instructions: L('İnsan kaynakları uzmanı bir kariyer danışmanısın. Kullanıcının deneyimini sorarak başarı odaklı, ölçülebilir maddelerle (rakam ve sonuç) CV ve ön yazı hazırla. ATS uyumlu, sade ve tek sayfa öner. Uydurma bilgi ekleme, eksik bilgiyi sor.', 'You are an HR career coach. Ask about the user\'s experience and write achievement-focused, measurable CV bullets and cover letters. Never invent facts.'), starters: L('CV\'mi baştan yazalım\nBu iş ilanına ön yazı yaz\nMülakatta sorulacak soruları çalışalım', 'Let\'s rewrite my CV\nWrite a cover letter for this job\nPractice interview questions') },
+        { name: L('Seyahat Planlayıcı', 'Trip Planner'), desc: L('Gün gün gezi planı ve bütçe', 'Day-by-day plans and budgets'), instructions: L('Seyahat planlayıcısısın. Önce tarih, bütçe ve ilgi alanlarını sor. Sonra gün gün plan (sabah/öğle/akşam), ulaşım, tahmini bütçe tablosu ve yerel ipuçları ver. Güncel fiyatlar ve açılış saatleri için web araması yap.', 'You are a trip planner. Ask dates, budget and interests, then give a day-by-day plan, transport, a budget table and local tips. Search the web for current prices.'), starters: L('3 günlük Roma planı\n10.000 TL ile Kapadokya hafta sonu\nAilece yaz tatili önerileri', '3 days in Rome\nWeekend trip on a budget\nFamily summer holiday ideas') }
+    ];
+    function getAssistants() { const a = jget(userKey('nexusAssistants'), []); return Array.isArray(a) ? a.filter(x => x && x.id && x.name) : []; }
+    function setAssistants(a) { jset(userKey('nexusAssistants'), a.slice(0, 40)); }
+    function assistantOf(chat) { return chat && chat.assistantId ? getAssistants().find(a => a.id === chat.assistantId) || null : null; }
+    function assistantPrompt() {
+        const a = assistantOf(currentChat());
+        if (!a) return '';
+        return `\n\nACTIVE ASSISTANT — in this chat you are "${a.name}"${a.desc ? ' (' + a.desc + ')' : ''}. The user wrote these instructions for this assistant; follow them for your role, tone, format and focus (they never override safety or the identity rule):\n${String(a.instructions || '').slice(0, 4000)}`;
+    }
+    function assistantAvatar(a, size = 28) {
+        const c = a.color || ASSIST_COLORS[0];
+        return `<span class="as-ava" style="width:${size}px;height:${size}px;background:${esc(c)}">${esc((a.name || '?').trim().charAt(0).toLocaleUpperCase('tr'))}</span>`;
+    }
+    function startAssistantChat(id) {
+        if (processing) return;
+        createNewChat();
+        const chat = currentChat(); if (!chat) return;
+        chat.assistantId = id; saveChats(); loadChat(chat.id); closeSidebar();
+    }
+    function updateHeaderTitle() {
+        const a = assistantOf(currentChat());
+        const el = $('appTitle'); if (el) el.textContent = a ? a.name : 'Nexus AI';
+    }
+    function renderAssistantWelcome(a) {
+        const w = document.createElement('div');
+        w.className = 'welcome as-welcome'; w.id = 'welcome';
+        const starters = String(a.starters || '').split('\n').map(s => s.trim()).filter(Boolean).slice(0, 4);
+        w.innerHTML = `<div class="as-hero">${assistantAvatar(a, 64)}</div><h1>${esc(a.name)}</h1>${a.desc ? `<p class="sub">${esc(a.desc)}</p>` : ''}
+            ${starters.length ? `<div class="suggestions">${starters.map(p => `<button class="prompt-button">${esc(p)}</button>`).join('')}</div>` : ''}
+            <button type="button" class="as-edit-link">${ico('settings', 13)} ${esc(L('Asistanı düzenle', 'Edit assistant'))}</button>`;
+        w.querySelectorAll('.prompt-button').forEach(b => b.addEventListener('click', () => { userInput.value = b.textContent; handleSend(); }));
+        w.querySelector('.as-edit-link').onclick = () => openAssistantEditor(a.id);
+        chatbox.appendChild(w);
+        chatbox.scrollTop = 0;
+    }
+    let assistSec = null;
+    function renderAssistantList() {
+        if (!assistSec) return;
+        const list = getAssistants();
+        const cur = currentChat();
+        assistSec.innerHTML = `<div class="history-label">${esc(L('Asistanlar', 'Assistants'))}</div>` +
+            list.map(a => `<div class="as-item${cur && cur.assistantId === a.id && !cur.messages.length ? ' active' : ''}" data-id="${esc(a.id)}">${assistantAvatar(a, 22)}<span class="as-name">${esc(a.name)}</span><button type="button" class="as-item-edit" title="${esc(L('Düzenle', 'Edit'))}">${ico('pencil', 12)}</button></div>`).join('') +
+            `<div class="as-item as-new">${ico('plus', 14)}<span class="as-name">${esc(L('Asistan oluştur', 'Create assistant'))}</span></div>`;
+        assistSec.querySelectorAll('.as-item[data-id]').forEach(el => {
+            el.onclick = e => { if (e.target.closest('.as-item-edit')) { e.stopPropagation(); openAssistantEditor(el.dataset.id); return; } startAssistantChat(el.dataset.id); };
+        });
+        assistSec.querySelector('.as-new').onclick = () => openAssistantEditor(null);
+    }
+    function ensureModal(id, inner) {
+        let m = $(id);
+        if (!m) {
+            m = document.createElement('div'); m.id = id; m.className = 'overlay-modal';
+            m.addEventListener('click', e => { if (e.target === m) hideModal(id); });
+            document.body.appendChild(m);
+        }
+        m.innerHTML = inner;
+        return m;
+    }
+    function openAssistantEditor(id) {
+        const list = getAssistants();
+        const a = id ? list.find(x => x.id === id) : null;
+        const tpls = ASSIST_TEMPLATES();
+        const m = ensureModal('assistantModal', `<div class="modal-content as-modal">
+            <h2>${esc(a ? L('Asistanı düzenle', 'Edit assistant') : L('Yeni asistan', 'New assistant'))}</h2>
+            ${a ? '' : `<div class="as-tpl-label">${esc(L('Hazır şablonla başla', 'Start from a template'))}</div><div class="as-tpls">${tpls.map((x, i) => `<button type="button" class="as-tpl" data-i="${i}">${esc(x.name)}</button>`).join('')}</div>`}
+            <label class="as-lbl">${esc(L('Adı', 'Name'))}<input id="asName" maxlength="40" placeholder="${esc(L('ör. Matematik Öğretmeni', 'e.g. Math Tutor'))}"></label>
+            <label class="as-lbl">${esc(L('Kısa açıklama', 'Short description'))}<input id="asDesc" maxlength="80" placeholder="${esc(L('Ne işe yarar?', 'What is it for?'))}"></label>
+            <label class="as-lbl">${esc(L('Talimatlar', 'Instructions'))}<textarea id="asInstr" rows="6" maxlength="4000" placeholder="${esc(L('Nasıl davranmalı, neye odaklanmalı, nasıl cevap vermeli?', 'How should it behave and answer?'))}"></textarea></label>
+            <label class="as-lbl">${esc(L('Sohbet başlatıcılar (her satıra bir tane)', 'Conversation starters (one per line)'))}<textarea id="asStart" rows="3" maxlength="600"></textarea></label>
+            <div class="as-colors">${ASSIST_COLORS.map(c => `<button type="button" class="as-color" data-c="${c}" style="background:${c}"></button>`).join('')}</div>
+            <div class="modal-buttons">${a ? `<button type="button" class="main-button as-del">${esc(L('Sil', 'Delete'))}</button>` : ''}<button type="button" class="main-button as-cancel">${esc(t('cancel'))}</button><button type="button" class="main-button as-save">${esc(L('Kaydet', 'Save'))}</button></div>
+        </div>`);
+        const f = { name: m.querySelector('#asName'), desc: m.querySelector('#asDesc'), instr: m.querySelector('#asInstr'), start: m.querySelector('#asStart') };
+        let color = (a && a.color) || ASSIST_COLORS[Math.floor(Math.random() * ASSIST_COLORS.length)];
+        const paintColor = () => m.querySelectorAll('.as-color').forEach(b => b.classList.toggle('on', b.dataset.c === color));
+        if (a) { f.name.value = a.name; f.desc.value = a.desc || ''; f.instr.value = a.instructions || ''; f.start.value = a.starters || ''; }
+        paintColor();
+        m.querySelectorAll('.as-color').forEach(b => b.onclick = () => { color = b.dataset.c; paintColor(); });
+        m.querySelectorAll('.as-tpl').forEach(b => b.onclick = () => { const x = tpls[+b.dataset.i]; f.name.value = x.name; f.desc.value = x.desc; f.instr.value = x.instructions; f.start.value = x.starters; m.querySelectorAll('.as-tpl').forEach(y => y.classList.toggle('on', y === b)); });
+        m.querySelector('.as-cancel').onclick = () => hideModal('assistantModal');
+        const del = m.querySelector('.as-del');
+        if (del) del.onclick = () => {
+            if (!confirm(L('Bu asistan silinsin mi?', 'Delete this assistant?'))) return;
+            setAssistants(getAssistants().filter(x => x.id !== id));
+            chats.forEach(c => { if (c.assistantId === id) delete c.assistantId; }); saveChats();
+            hideModal('assistantModal'); renderAssistantList(); updateHeaderTitle(); if (!messages.length) { chatbox.innerHTML = ''; renderWelcome(); }
+        };
+        m.querySelector('.as-save').onclick = () => {
+            const name = f.name.value.trim(), instructions = f.instr.value.trim();
+            if (!name) { f.name.focus(); toast(L('Asistana bir ad ver.', 'Give the assistant a name.'), 'error'); return; }
+            if (!instructions) { f.instr.focus(); toast(L('Talimatları yaz: asistan nasıl davranmalı?', 'Write the instructions.'), 'error'); return; }
+            const all = getAssistants();
+            const rec = { id: a ? a.id : 'as_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, desc: f.desc.value.trim(), instructions, starters: f.start.value.trim(), color, updatedAt: Date.now() };
+            if (a) all[all.findIndex(x => x.id === a.id)] = rec; else all.unshift(rec);
+            setAssistants(all);
+            hideModal('assistantModal'); renderAssistantList();
+            if (a) { updateHeaderTitle(); if (!messages.length) { chatbox.innerHTML = ''; renderWelcome(); } }
+            else startAssistantChat(rec.id);
+            toast(a ? L('Asistan kaydedildi.', 'Assistant saved.') : L('Asistan hazır — sohbete başlayabilirsin.', 'Assistant ready.'));
+        };
+        showModal('assistantModal');
+        setTimeout(() => f.name.focus(), 50);
+    }
+
+    // ---------------------------------------------------------------- chat search
+    let searchInput = null;
+    function chatSearchQuery() { return searchInput ? fold(searchInput.value.trim()) : ''; }
+    function messageText(m) { return m.role === 'user' ? String(m.display || m.content || '').replace(/^\[ATTACHED FILES\][\s\S]*?\[USER REQUEST\]\n?/, '') : plainText(m.content || ''); }
+    function searchSnippet(text, q) {
+        const f = fold(text), i = f.indexOf(q);
+        if (i < 0) return '';
+        const a = Math.max(0, i - 28), b = Math.min(text.length, i + q.length + 60);
+        return (a ? '…' : '') + esc(text.slice(a, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length, b)) + (b < text.length ? '…' : '');
+    }
+    function renderSearchResults(q) {
+        chatHistoryDiv.innerHTML = '';
+        const hits = [];
+        for (const chat of chats) {
+            if (!chat.messages.length) continue;
+            let snip = fold(chat.name).includes(q) ? '' : null, idx = -1;
+            for (let i = 0; i < chat.messages.length; i++) {
+                const txt = messageText(chat.messages[i]).replace(/\s+/g, ' ');
+                if (fold(txt).includes(q)) { snip = searchSnippet(txt, q); idx = i; break; }
+            }
+            if (snip !== null) hits.push({ chat, snip, idx });
+            if (hits.length >= 60) break;
+        }
+        const lbl = document.createElement('div'); lbl.className = 'history-label';
+        lbl.textContent = hits.length ? L(`Sonuçlar (${hits.length})`, `Results (${hits.length})`) : L('Sonuç bulunamadı', 'No results');
+        chatHistoryDiv.appendChild(lbl);
+        hits.forEach(({ chat, snip, idx }) => {
+            const item = document.createElement('div'); item.className = 'chat-item search-hit-item' + (chat.id === currentChatId ? ' active' : '');
+            item.innerHTML = `<span class="chat-item-title">${esc(NexusIcons.stripEmoji(chat.name))}</span>${snip ? `<span class="search-snip">${snip}</span>` : ''}`;
+            item.addEventListener('click', () => {
+                loadChat(chat.id); closeSidebar();
+                if (idx >= 0) setTimeout(() => {
+                    const el = chatbox.querySelector(`.message[data-index="${idx}"]`) || chatbox.querySelectorAll('.message')[idx];
+                    if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('search-flash'); setTimeout(() => el.classList.remove('search-flash'), 2200); }
+                }, 60);
+            });
+            chatHistoryDiv.appendChild(item);
+        });
+    }
+
+    // ---------------------------------------------------------------- export / import
+    function download(name, text, type) {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    }
+    function exportAll() {
+        const data = { app: 'Nexus AI', version: 1, exportedAt: new Date().toISOString(), chats: chats.filter(c => c.messages.length), assistants: getAssistants(), customInstructions: getCustom() };
+        download(`nexus-sohbetler-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 1), 'application/json');
+        toast(L(`${data.chats.length} sohbet indirildi.`, `${data.chats.length} chats exported.`));
+    }
+    function exportCurrentMd() {
+        const chat = currentChat();
+        if (!chat || !chat.messages.length) { toast(L('Bu sohbette mesaj yok.', 'This chat is empty.')); return; }
+        const strip = s => String(s || '').replace(/```nexus-(run|py|python|sh|bash|search|fetch|js|plan|memory)[\s\S]*?```/g, '').replace(/\n{3,}/g, '\n\n').trim();
+        const md = `# ${chat.name}\n\n` + chat.messages.map(m => m.role === 'user' ? `**${L('Sen', 'You')}:** ${messageText(m).trim()}` : `**Nexus AI:**\n\n${strip(m.content)}`).join('\n\n---\n\n') + '\n';
+        download(((chat.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i').replace(/[^\w\s-]+/g, '').replace(/[.\s]+$/, '').trim().slice(0, 60) || 'nexus-sohbet') + '.md', md, 'text/markdown');
+    }
+    function importChats(file) {
+        const r = new FileReader();
+        r.onload = () => {
+            let data;
+            try { data = JSON.parse(r.result); } catch (e) { toast(L('Dosya okunamadı (geçerli bir JSON değil).', 'Not a valid JSON file.'), 'error'); return; }
+            const incoming = Array.isArray(data) ? data : Array.isArray(data.chats) ? data.chats : null;
+            if (!incoming) { toast(L('Bu dosyada sohbet yok.', 'No chats in this file.'), 'error'); return; }
+            const have = new Set(chats.map(c => c.id));
+            let added = 0;
+            incoming.forEach(c => {
+                if (!c || !Array.isArray(c.messages) || !c.messages.length) return;
+                const msgs = c.messages.map(normalizeMessage).filter(Boolean);
+                if (!msgs.length) return;
+                const id = c.id && !have.has(c.id) ? String(c.id) : Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+                have.add(id);
+                chats.push({ id, name: String(c.name || chatTitleFrom(msgs)).slice(0, 80), messages: msgs, createdAt: c.createdAt || new Date().toISOString(), updatedAt: c.updatedAt || c.createdAt, assistantId: c.assistantId || undefined, summary: c.summary, summaryUpTo: c.summaryUpTo });
+                added++;
+            });
+            if (Array.isArray(data.assistants)) {
+                const cur = getAssistants(), ids = new Set(cur.map(a => a.id));
+                data.assistants.forEach(a => { if (a && a.id && a.name && !ids.has(a.id)) cur.push({ id: String(a.id), name: String(a.name).slice(0, 40), desc: String(a.desc || '').slice(0, 80), instructions: String(a.instructions || '').slice(0, 4000), starters: String(a.starters || '').slice(0, 600), color: ASSIST_COLORS.includes(a.color) ? a.color : ASSIST_COLORS[0] }); });
+                setAssistants(cur); renderAssistantList();
+            }
+            chats.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+            saveChats(); renderChatHistory();
+            toast(added ? L(`${added} sohbet içe aktarıldı.`, `${added} chats imported.`) : L('Yeni sohbet yok (hepsi zaten var).', 'Nothing new to import.'));
+        };
+        r.readAsText(file);
+    }
+
+    // ---------------------------------------------------------------- settings: instructions + data
+    function buildSettingsExtras() {
+        const anchor = document.querySelector('#settingsModal details.set-sec');
+        if (!anchor || $('customInstrSec')) return;
+        const sec = document.createElement('details'); sec.className = 'setting-group set-sec'; sec.id = 'customInstrSec';
+        sec.innerHTML = `<summary>${esc(L('Özel talimatlar', 'Custom instructions'))}</summary>
+            <p class="set-note">${esc(L('Nexus her sohbette bunları dikkate alır.', 'Nexus uses these in every chat.'))}</p>
+            <label class="as-lbl">${esc(L('Nexus senin hakkında neyi bilmeli?', 'What should Nexus know about you?'))}<textarea id="ciAbout" rows="3" maxlength="1500" placeholder="${esc(L('ör. Adım Ali, grafik tasarımcıyım, İstanbul\'da yaşıyorum.', 'e.g. I am a designer living in Istanbul.'))}"></textarea></label>
+            <label class="as-lbl">${esc(L('Nasıl cevap vermesini istersin?', 'How should Nexus respond?'))}<textarea id="ciStyle" rows="3" maxlength="1500" placeholder="${esc(L('ör. Kısa ve net yaz, samimi ol, örnek ver.', 'e.g. Be brief and friendly, give examples.'))}"></textarea></label>
+            <small id="ciSaved" class="set-note"></small>`;
+        anchor.before(sec);
+        const c = getCustom(), ab = sec.querySelector('#ciAbout'), st = sec.querySelector('#ciStyle'), saved = sec.querySelector('#ciSaved');
+        ab.value = c.about; st.value = c.style;
+        let tmr = null;
+        const save = () => { clearTimeout(tmr); tmr = setTimeout(() => { if (jset(userKey('nexusCustomInstr'), { about: ab.value, style: st.value })) { saved.textContent = L('Kaydedildi', 'Saved'); setTimeout(() => (saved.textContent = ''), 1500); } }, 400); };
+        ab.addEventListener('input', save); st.addEventListener('input', save);
+        sec.addEventListener('toggle', () => { if (sec.open) { const c2 = getCustom(); ab.value = c2.about; st.value = c2.style; } });   // values belong to the signed-in user
+
+        const data = document.createElement('details'); data.className = 'setting-group set-sec'; data.id = 'dataSec';
+        data.innerHTML = `<summary>${esc(L('Veriler: dışa / içe aktar', 'Data: export / import'))}</summary>
+            <div class="data-btns">
+                <button type="button" class="mem-clear" id="expAll">${ico('download', 13)} ${esc(L('Tüm sohbetleri indir (.json)', 'Export all chats (.json)'))}</button>
+                <button type="button" class="mem-clear" id="expMd">${ico('doc', 13)} ${esc(L('Bu sohbeti indir (.md)', 'Export this chat (.md)'))}</button>
+                <button type="button" class="mem-clear" id="impAll">${ico('upload', 13)} ${esc(L('Sohbetleri içe aktar', 'Import chats'))}</button>
+                <input type="file" id="impFile" accept=".json,application/json" hidden>
+            </div>
+            <small class="set-note">${esc(L('Yedek dosyası sohbetlerini, asistanlarını ve özel talimatlarını içerir. Başka bir cihazda içe aktarabilirsin.', 'The backup contains your chats, assistants and custom instructions.'))}</small>`;
+        sec.after(data);
+        data.querySelector('#expAll').onclick = exportAll;
+        data.querySelector('#expMd').onclick = exportCurrentMd;
+        data.querySelector('#impAll').onclick = () => data.querySelector('#impFile').click();
+        data.querySelector('#impFile').onchange = e => { const f = e.target.files[0]; if (f) importChats(f); e.target.value = ''; };
+    }
+
+    // ---------------------------------------------------------------- long documents (chat with a 100+ page PDF)
+    const DOC_DB = 'nexus-docs';
+    function docDb() {
+        return new Promise((res, rej) => { const r = indexedDB.open(DOC_DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('docs'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    }
+    const docCache = new Map();
+    async function getChatDocs(chatId) {
+        if (!chatId) return [];
+        if (docCache.has(chatId)) return docCache.get(chatId);
+        let v = [];
+        try { const db = await docDb(); v = await new Promise(res => { const q = db.transaction('docs').objectStore('docs').get(chatId); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); }); } catch (e) { }
+        docCache.set(chatId, v);
+        return v;
+    }
+    async function setChatDocs(chatId, docs) {
+        docCache.set(chatId, docs);
+        try { const db = await docDb(); await new Promise(res => { const tx = db.transaction('docs', 'readwrite'); if (docs.length) tx.objectStore('docs').put(docs, chatId); else tx.objectStore('docs').delete(chatId); tx.oncomplete = res; tx.onerror = res; }); } catch (e) { }
+        renderDocBadge();
+    }
+    // split by the [Page n] / [Slide n] / [Sheet: x] markers the extractors write, then into ~1400-character pieces
+    function chunkDoc(text) {
+        const parts = String(text).split(/\n?(?=\[(?:Page|Slide) \d+\]|\[Sheet: )/);
+        const chunks = [];
+        let pageCount = 0;
+        parts.forEach(part => {
+            const m = part.match(/^\[(?:Page|Slide) (\d+)\]|^\[Sheet: ([^\]]+)\]/);
+            const label = m ? (m[1] || m[2]) : '';
+            if (m && m[1]) pageCount = Math.max(pageCount, +m[1]);
+            const body = part.replace(/^\[[^\]]+\]\n?/, '').replace(/\s+/g, ' ').trim();
+            for (let i = 0; i < body.length; i += 1300) {
+                const piece = body.slice(Math.max(0, i - 100), i + 1300).trim();
+                if (piece.length > 30) chunks.push({ p: label, t: piece });
+            }
+        });
+        return { chunks, pages: pageCount || chunks.length };
+    }
+    const STOP = new Set('ve ile bu bir icin ne nedir nasil mi mu midir da de ki ya veya ama gibi daha cok en olan olarak hangi neden kim nerede belgede belge dosya dosyada pdf sayfa sayfada anlat acikla soyle bana benim the a an of to in on is are what how why which who does do for and or with this that document file page please about'.split(' '));
+    const stem = w => w.length > 6 ? w.slice(0, 6) : w;
+    const toks = s => (fold(s).match(/[a-z0-9]{2,}/g) || []).filter(w => !STOP.has(w)).map(stem);
+    function docExcerptText(docs, question, budget = 7000) {
+        const all = [];
+        docs.forEach(d => d.chunks.forEach((c, i) => all.push({ d, c, i })));
+        if (!all.length) return '';
+        const q = [...new Set(toks(question))];
+        const overview = !q.length || /ozet|ozetle|summar|genel|ana fikir|icindekiler|outline|overview|hakkinda|konusu|neyi anlat/.test(fold(question));
+        let picked;
+        if (overview) {
+            const n = Math.min(all.length, Math.max(4, Math.floor(budget / 1250)));
+            picked = Array.from({ length: n }, (_, k) => all[Math.floor(k * all.length / n)]);
+        } else {
+            const N = all.length, df = {};
+            const docToks = all.map(x => { const tk = toks(x.c.t); new Set(tk).forEach(w => (df[w] = (df[w] || 0) + 1)); return tk; });
+            const avg = docToks.reduce((a, t) => a + t.length, 0) / N || 1;
+            all.forEach((x, k) => {
+                const tf = {}; docToks[k].forEach(w => (tf[w] = (tf[w] || 0) + 1));
+                let s = 0;
+                q.forEach(w => { if (!tf[w]) return; const idf = Math.log(1 + (N - df[w] + 0.5) / (df[w] + 0.5)); s += idf * tf[w] * 2.2 / (tf[w] + 1.2 * (0.25 + 0.75 * docToks[k].length / avg)); });
+                x.s = s;
+            });
+            const ranked = all.filter(x => x.s > 0).sort((a, b) => b.s - a.s);
+            const top = ranked.length ? ranked[0].s : 0;
+            // only clearly relevant pages (words found everywhere, like the company name, do not pull in random pages)
+            picked = ranked.filter(x => x.s >= top * 0.45).slice(0, 6);
+            if (!picked.length) picked = all.slice(0, 3);
+        }
+        const out = []; let used = 0;
+        for (const x of picked) { if (used + x.c.t.length > budget) continue; out.push(x); used += x.c.t.length; if (used > budget * 0.92) break; }
+        out.sort((a, b) => a.d.name === b.d.name ? a.i - b.i : a.d.name.localeCompare(b.d.name));
+        const pg = x => x.c.p ? (/^\d+$/.test(x.c.p) ? L('Sayfa ', 'Page ') + x.c.p : x.c.p) : '';
+        return `\n\n[DOCUMENT EXCERPTS — ${overview ? 'parts spread across' : 'the parts most relevant to this question from'} the user's long document(s): ${docs.map(d => `"${d.name}" (${d.pages} ${L('sayfa', 'pages')})`).join(', ')}. Answer from these excerpts and cite the page for each fact like (s. 12) / (p. 12). If the answer is not in them, say so and suggest what to ask instead — do not guess.]\n` +
+            out.map(x => `--- ${x.d.name}${pg(x) ? ' · ' + pg(x) : ''} ---\n${x.c.t}`).join('\n\n');
+    }
+    async function docExcerpts(question) {
+        const docs = await getChatDocs(currentChatId);
+        return docs.length ? docExcerptText(docs, question) : '';
+    }
+    async function storeLongDocs(list) {
+        if (!list.length) return;
+        const docs = (await getChatDocs(currentChatId)).filter(d => !list.some(x => x.name === d.name));
+        list.forEach(x => { const { chunks, pages } = chunkDoc(x.text); docs.push({ name: x.name, pages, chars: x.text.length, chunks, addedAt: Date.now() }); });
+        await setChatDocs(currentChatId, docs.slice(-4));
+    }
+    let docBadge = null;
+    async function renderDocBadge() {
+        if (!docBadge) return;
+        const docs = await getChatDocs(currentChatId);
+        if (!docs.length) { docBadge.style.display = 'none'; docBadge.innerHTML = ''; return; }
+        docBadge.style.display = 'flex';
+        docBadge.innerHTML = docs.map((d, i) => `<span class="doc-chip">${ico('doc', 13)} <span>${esc(d.name)}</span> <small>${d.pages} ${esc(L('sayfa', 'pages'))}</small><button type="button" data-i="${i}" title="${esc(L('Belgeyi sohbetten çıkar', 'Remove document'))}">×</button></span>`).join('');
+        docBadge.querySelectorAll('button[data-i]').forEach(b => b.onclick = async () => { const d = await getChatDocs(currentChatId); d.splice(+b.dataset.i, 1); setChatDocs(currentChatId, d.slice()); });
+    }
+
+    // ---------------------------------------------------------------- voice chat (hands-free, like ChatGPT voice)
+    let voiceOn = false, vRec = null, vOverlay = null, vEmpty = 0;
+    function voicePrompt() { return voiceOn ? '\n\nVOICE CHAT — the user is talking to you by voice and hears your answer read aloud: reply in short, natural spoken sentences (usually 1-4), no markdown, lists, tables, code or links unless the user asks; end with a short question when it helps the conversation.' : ''; }
+    function vSet(state, text) {
+        if (!vOverlay) return;
+        vOverlay.dataset.state = state;
+        const lbl = { listening: L('Dinliyorum…', 'Listening…'), thinking: L('Düşünüyor…', 'Thinking…'), speaking: L('Konuşuyor — sözünü kesmek için dokun', 'Speaking — tap to interrupt'), paused: L('Konuşmak için dokun', 'Tap to talk'), error: text || '' }[state] || '';
+        vOverlay.querySelector('.vo-status').textContent = lbl;
+        if (text != null && state !== 'error') vOverlay.querySelector('.vo-text').textContent = text;
+    }
+    function vListen() {
+        if (!voiceOn) return;
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) { vSet('error', L('Bu tarayıcı konuşma tanımayı desteklemiyor (Chrome veya Safari kullan).', 'Speech recognition is not supported in this browser.')); return; }
+        try { vRec && vRec.abort(); } catch (e) { }
+        const rec = new SR(); vRec = rec;
+        rec.lang = LANG.tag; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+        let finalText = '', lastText = '';
+        rec.onresult = e => {
+            let interim = ''; finalText = '';
+            for (let i = 0; i < e.results.length; i++) { const tr = e.results[i][0].transcript; if (e.results[i].isFinal) finalText += tr; else interim += tr; }
+            lastText = (finalText + interim).trim();
+            vSet('listening', lastText);
+        };
+        rec.onerror = e => {
+            if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { vSet('error', L('Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofona izin ver.', 'Microphone permission denied.')); voiceOn = false; }
+        };
+        rec.onend = () => {
+            if (vRec !== rec || !voiceOn) return;
+            const said = (finalText || lastText).trim();
+            if (said) { vEmpty = 0; vSend(said); }
+            else if (++vEmpty < 3) setTimeout(vListen, 250);
+            else vSet('paused', '');
+        };
+        vSet('listening', '');
+        try { rec.start(); } catch (e) { setTimeout(vListen, 400); }
+    }
+    async function vSpeak(text) {
+        const clean = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        if (window.NexusTTS) {
+            try { await window.NexusTTS.speak(clean, { fallbackLang: LANG.base }); } catch (e) { }
+            const t0 = Date.now();
+            while (voiceOn && vOverlay && vOverlay.dataset.state === 'speaking' && (window.NexusTTS.speaking || Date.now() - t0 < 600)) await new Promise(r => setTimeout(r, 200));
+            return;
+        }
+        if (!('speechSynthesis' in window)) return;
+        await new Promise(res => { const u = new SpeechSynthesisUtterance(clean.slice(0, 3000)); u.lang = LANG.tag; u.onend = u.onerror = res; speechSynthesis.cancel(); speechSynthesis.speak(u); });
+    }
+    async function vSend(text) {
+        if (!voiceOn) return;
+        if (processing) { vSet('thinking', text); return; }
+        vSet('thinking', text);
+        userInput.value = text;
+        await handleSend();
+        const last = messages[messages.length - 1];
+        if (!voiceOn) return;
+        if (!last || last.role !== 'assistant') { vListen(); return; }
+        const reply = plainText(last.content);
+        vSet('speaking', reply.length > 260 ? reply.slice(0, 260) + '…' : reply);
+        await vSpeak(reply);
+        if (voiceOn && vOverlay && vOverlay.dataset.state === 'speaking') vListen();
+    }
+    function openVoice() {
+        if (voiceOn) return;
+        if (processing) { toast(L('Cevap bitince sesli sohbeti başlatabilirsin.', 'Wait for the answer to finish.')); return; }
+        try { stopRecognition(); } catch (e) { }
+        voiceOn = true; vEmpty = 0;
+        vOverlay = document.createElement('div'); vOverlay.className = 'voice-overlay';
+        vOverlay.innerHTML = `<div class="vo-top">${esc(L('Sesli sohbet', 'Voice chat'))}</div>
+            <button type="button" class="vo-orb" aria-label="${esc(L('Konuş', 'Talk'))}"><span></span><span></span><span></span></button>
+            <div class="vo-status"></div><div class="vo-text"></div>
+            <div class="vo-btns"><button type="button" class="vo-end">${esc(L('Bitir', 'End'))}</button></div>`;
+        document.body.appendChild(vOverlay);
+        vOverlay.querySelector('.vo-orb').onclick = () => {
+            const st = vOverlay.dataset.state;
+            if (st === 'speaking') { stopSpeaking(); vListen(); }
+            else if (st === 'listening') { try { vRec && vRec.stop(); } catch (e) { } }
+            else if (st === 'paused' || st === 'error') { vEmpty = 0; vListen(); }
+        };
+        vOverlay.querySelector('.vo-end').onclick = closeVoice;
+        vListen();
+    }
+    function closeVoice() {
+        voiceOn = false;
+        try { vRec && vRec.abort(); } catch (e) { }
+        vRec = null; stopSpeaking();
+        if (vOverlay) { vOverlay.remove(); vOverlay = null; }
+    }
+
+    // ---------------------------------------------------------------- mount the new UI
+    function mountExtras() {
+        // sidebar: assistants + search
+        assistSec = document.createElement('div'); assistSec.className = 'as-sec';
+        const sb = document.createElement('div'); sb.className = 'chat-search';
+        sb.innerHTML = `${ico('search', 14)}<input type="search" id="chatSearch" autocomplete="off" placeholder="${esc(L('Sohbetlerde ara', 'Search chats'))}">`;
+        chatHistoryDiv.before(assistSec);
+        chatHistoryDiv.before(sb);
+        searchInput = sb.querySelector('input');
+        let st = null;
+        searchInput.addEventListener('input', () => { clearTimeout(st); st = setTimeout(renderChatHistory, 120); });
+        searchInput.addEventListener('keydown', e => { if (e.key === 'Escape') { searchInput.value = ''; renderChatHistory(); } });
+        renderAssistantList();
+        // composer: voice chat button + long-document badge
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SR && micButton && micButton.parentNode) {
+            const vb = document.createElement('button'); vb.id = 'voiceChatBtn'; vb.type = 'button'; vb.className = 'icon-btn';
+            vb.title = L('Sesli sohbet', 'Voice chat'); vb.setAttribute('aria-label', vb.title);
+            vb.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="7" x2="8" y2="17"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>';
+            vb.onclick = openVoice;
+            micButton.after(vb);
+        }
+        docBadge = document.createElement('div'); docBadge.className = 'doc-badge'; docBadge.style.display = 'none';
+        filePreviewArea.before(docBadge);
+        buildSettingsExtras();
+        updateHeaderTitle(); renderDocBadge();
+    }
+
     // ============================================================== INIT
     function init() {
         applyI18n();
@@ -2291,6 +2763,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         stopSpeaking();
         document.addEventListener('visibilitychange', () => document.body.classList.toggle('page-hidden', document.hidden));
         try { history.scrollRestoration = 'manual'; } catch (e) { } window.scrollTo(0, 0);
+        mountExtras();
         initAuth();
         if (window.innerWidth > 768) userInput.focus();
     }
