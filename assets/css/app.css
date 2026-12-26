@@ -1810,3 +1810,46 @@ html[dir="rtl"] .message.user .msg-content { align-items: flex-start; }
 .light-theme, html.pre-light { --user-bubble: #e9e9eb; }
 .message.user .msg-body { background: var(--user-bubble); }
 @media (max-width: 1024px) { #chatbox { padding-left: 16px; padding-right: 16px; } }
+/* ===== v5.9.2 — ChatGPT-style header button and form controls ===== */
+.header-status { display: none !important; }
+.sidebar-toggle {
+    top: 10px; left: 10px; width: 40px; height: 40px; padding: 0;
+    background: transparent; border: 0; border-radius: 10px; color: var(--text);
+}
+.sidebar-toggle:hover, .sidebar-toggle:active { background: var(--surface2); }
+.sidebar-toggle svg { width: 22px; height: 22px; }
+@media (max-width: 768px) { #headerArea { padding-left: 54px; } }
+
+/* switches instead of browser checkboxes */
+#settingsModal input[type="checkbox"], .set-check input[type="checkbox"] {
+    -webkit-appearance: none; appearance: none; flex-shrink: 0; width: 36px; height: 20px; margin: 0; border-radius: 999px;
+    background: var(--border2); position: relative; cursor: pointer; transition: background .18s; border: 0; outline: none;
+}
+#settingsModal input[type="checkbox"]::before, .set-check input[type="checkbox"]::before {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .18s;
+}
+#settingsModal input[type="checkbox"]:checked, .set-check input[type="checkbox"]:checked { background: #10a37f; }
+#settingsModal input[type="checkbox"]:checked::before, .set-check input[type="checkbox"]:checked::before { transform: translateX(16px); }
+#settingsModal input[type="checkbox"]:focus-visible { box-shadow: 0 0 0 3px rgba(16,163,127,.35); }
+.set-check { justify-content: space-between; flex-direction: row-reverse; gap: 14px !important; padding: 6px 0; font-size: 13.5px !important; color: var(--text) !important; }
+.set-check span { flex: 1; }
+
+/* selects with a custom arrow */
+#settingsModal select, .setting-group select, .set-row select {
+    -webkit-appearance: none; appearance: none; background-color: var(--surface2); color: var(--text);
+    border: 1px solid var(--border2); border-radius: 10px; padding: 9px 36px 9px 12px; font-size: 13.5px; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 12px center;
+}
+#settingsModal select:hover { border-color: var(--text3); }
+#settingsModal select option { background: var(--surface); color: var(--text); }
+
+/* range sliders */
+#settingsModal input[type="range"] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 999px; background: var(--border2); border: 0; padding: 0; cursor: pointer; }
+#settingsModal input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text); border: 0; }
+#settingsModal input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--text); border: 0; }
+
+/* links inside the app UI */
+#settingsModal a { color: var(--text2); text-decoration: none; border-bottom: 1px solid var(--border2); }
+#settingsModal a:hover { color: var(--text); border-color: var(--text3); }

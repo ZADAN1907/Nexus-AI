@@ -567,7 +567,11 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         const scope = pre.closest('.msg-body') || document;
         const files = {};
         scope.querySelectorAll('pre[data-file] > code').forEach(c => { files[c.parentNode.dataset.file.split('/').pop()] = c.textContent; });
-        const get = h => { const k = String(h || '').split(/[?#]/)[0].split('/').pop(); return Object.prototype.hasOwnProperty.call(files, k) ? files[k] : null; };
+        // blocks written without a file name: if the answer has exactly one CSS (or JS) block, that is the missing file
+        const byLang = l => [...scope.querySelectorAll('pre > code')].filter(c => c.parentNode !== pre && new RegExp('language-(' + l + ')\\b').test(c.className));
+        const oneCss = byLang('css|scss').length === 1 ? byLang('css|scss')[0].textContent : null;
+        const oneJs = byLang('javascript|js').length === 1 ? byLang('javascript|js')[0].textContent : null;
+        const get = h => { const k = String(h || '').split(/[?#]/)[0].split('/').pop(); if (Object.prototype.hasOwnProperty.call(files, k)) return files[k]; return /\.css$/i.test(k) ? oneCss : /\.m?js$/i.test(k) ? oneJs : null; };
         return html
             .replace(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, h) => { const c = get(h); return c == null ? m : `<style>\n${c}\n</style>`; })
             .replace(/<script\b([^>]*)src=["']([^"']+\.m?js)["']([^>]*)>\s*<\/script>/gi, (m, a, h, b) => { const c = get(h); return c == null ? m : `<script${(a + b).replace(/\s*defer\b/i, '')}>\n${c.replace(/<\/script/gi, '<\\/script')}\n</script>`; });

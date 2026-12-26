@@ -71,6 +71,19 @@ window.addEventListener('load',function(){setTimeout(function(){var b=document.b
         return { code };
     }
 
+    // Pages that would show as raw HTML get styling: Tailwind classes without Tailwind → load Tailwind; no CSS at all →
+    // a clean, modern base stylesheet (so a plain answer never looks like unstyled 1995 HTML).
+    const BASE_CSS = `*,*::before,*::after{box-sizing:border-box}html{color-scheme:light}body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;line-height:1.6;color:#1f2937;background:#f6f7f9;margin:0;padding:32px 20px}body>*{max-width:880px;margin-left:auto;margin-right:auto}h1,h2,h3,h4{line-height:1.25;color:#0f172a;margin:1.2em 0 .5em}h1{font-size:2rem}p{margin:.6em 0}a{color:#2563eb}img,video,canvas,svg{max-width:100%;height:auto}button,input,select,textarea{font:inherit;color:inherit;padding:.6em .85em;border:1px solid #d0d7e2;border-radius:10px;background:#fff;outline:none}input:focus,select:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.18)}button,input[type=submit],input[type=button]{background:#111827;color:#fff;border-color:#111827;cursor:pointer;font-weight:600;transition:transform .1s,opacity .15s}button:hover{opacity:.9}button:active{transform:scale(.98)}form,section,article,.card{background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:20px;margin:16px auto;box-shadow:0 1px 3px rgba(15,23,42,.06)}label{display:block;font-weight:600;margin:.6em 0 .25em}table{border-collapse:collapse;width:100%;background:#fff;border-radius:12px;overflow:hidden}th,td{border-bottom:1px solid #e5e7eb;padding:.6em .8em;text-align:left}th{background:#f1f5f9;font-weight:600}ul,ol{padding-left:1.3em}code,pre{background:#eef1f5;border-radius:6px}code{padding:.1em .35em}pre{padding:12px;overflow:auto}header,nav,footer{max-width:880px;margin:0 auto 16px}nav a{margin-right:14px;text-decoration:none;font-weight:600}`;
+    function autoStyle(html) {
+        if (/cdn\.tailwindcss\.com|tailwindcss/i.test(html)) return html;
+        const classes = (html.match(/class(Name)?=["'][^"']*["']/g) || []).join(' ');
+        const tw = (classes.match(/\b(flex|grid|hidden|block|p[xytrbl]?-\d+|m[xytrbl]?-(\d+|auto)|gap-\d+|bg-[a-z]+-\d{2,3}|text-(xs|sm|base|lg|[2-9]?xl|[a-z]+-\d{2,3})|rounded(-[a-z0-9]+)?|shadow(-[a-z]+)?|w-(full|\d+)|h-(full|screen|\d+)|items-center|justify-(center|between)|font-(bold|semibold|medium))\b/g) || []).length;
+        const inject = tag => /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, h => h + tag) : /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, h => h + '<head>' + tag + '</head>') : tag + html;
+        if (tw >= 4) return inject(`<script src="https://cdn.tailwindcss.com" crossorigin="anonymous"><\/script>`);
+        const hasCss = /<style[\s>]|<link[^>]+stylesheet|style=["'][^"']{12,}/i.test(html);
+        if (!hasCss && /<(div|form|table|button|h1|h2|section|ul|p|input)\b/i.test(html)) return inject(`<style>${BASE_CSS}</style>`);
+        return html;
+    }
     // CDN scripts in hand-written pages get crossorigin, so their errors are reported with real messages.
     function corsScripts(html) {
         return html.replace(/<script\b([^>]*\bsrc=["']https:\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|esm\.sh|cdn\.tailwindcss\.com)[^"']*["'][^>]*)>/gi,
@@ -97,7 +110,7 @@ s.onerror=function(){var m='A package could not be loaded from esm.sh: '+${json(
 document.body.appendChild(s)}catch(e){fail(String(e&&e.message||e));setTimeout(function(){throw e},0)}})();<\/script></body></html>`;
         }
         if (kind === 'svg') return `<!doctype html><html><head><meta charset="utf-8">${reporter(id)}</head><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff">${code}</body></html>`;
-        let html = corsScripts(String(code || ''));
+        let html = autoStyle(corsScripts(String(code || '')));
         if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, h => h + reporter(id));
         else if (/<html[^>]*>/i.test(html)) html = html.replace(/<html[^>]*>/i, h => h + '<head>' + reporter(id) + '</head>');
         else html = reporter(id) + html;
