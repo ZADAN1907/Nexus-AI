@@ -1778,3 +1778,35 @@ svg.ico { display: inline-block; vertical-align: -0.15em; flex-shrink: 0; }
 
 /* v5.8.1 — icon SVGs never get the coloured badge background meant for their wrappers (code icon was green) */
 svg.ico { background: none !important; }
+
+/* ===== v5.9.1 — ChatGPT-style conversation layout ===== */
+.msg-sender, .msg-avatar { display: none !important; }
+.message { gap: 0; margin-bottom: 26px; }
+.message.user { flex-direction: row; justify-content: flex-end; }
+.message.user .msg-content { display: flex; flex-direction: column; align-items: flex-end; max-width: 72%; text-align: left; padding-top: 0; }
+.message.user .msg-body {
+    display: block; background: var(--surface3); border: 0; color: var(--text);
+    padding: 10px 18px; border-radius: 22px; font-size: 15px; line-height: 1.55; max-width: 100%; text-align: left;
+}
+.message.user .msg-body.empty { display: none; }
+.message.user .msg-body p { margin-bottom: 6px; }
+.message.user .msg-body p:last-child { margin-bottom: 0; }
+.message.user .user-mode { margin: 0 4px 6px 0; background: transparent; border: 0; padding: 0; color: var(--text3); font-weight: 500; font-size: 12px; }
+.message.user .user-attach { margin: 0 0 6px; }
+.message.user .msg-actions { margin-top: 4px; }
+.message.ai .msg-content { max-width: 100%; width: 100%; padding-top: 0; }
+.message.ai .msg-body, .message.ai.thinking .msg-body {
+    display: block; background: transparent; border: 0; padding: 0; border-radius: 0; font-size: 15px; line-height: 1.7;
+}
+.message.ai .msg-body strong { color: var(--text); }
+.message.ai .msg-actions { margin-top: 8px; }
+@media (max-width: 640px) {
+    .message.user .msg-content { max-width: 86%; }
+    .message.user .msg-body, .message.ai .msg-body { font-size: 15px; }
+}
+html[dir="rtl"] .message.user { justify-content: flex-start; }
+html[dir="rtl"] .message.user .msg-content { align-items: flex-start; }
+:root { --user-bubble: #262626; }
+.light-theme, html.pre-light { --user-bubble: #e9e9eb; }
+.message.user .msg-body { background: var(--user-bubble); }
+@media (max-width: 1024px) { #chatbox { padding-left: 16px; padding-right: 16px; } }

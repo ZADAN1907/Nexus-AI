@@ -684,9 +684,11 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
             const { div, body, content } = messageShell('user');
             const txt = String(m.display || m.content || '').trim();
             body.innerHTML = txt ? mdToHtml(NexusIcons.stripEmoji(txt)) : '';
-            if (m.attachments && m.attachments.length) body.insertAdjacentHTML('afterbegin', attachmentsHtml(m.attachments));
-            if (m.mode && MODES[m.mode]) body.insertAdjacentHTML('afterbegin', `<span class="user-mode">${ico(MODES[m.mode].icon, 13)} ${esc(t(MODES[m.mode].label))}</span>`);
-            body.querySelectorAll('.ua-img').forEach(im => im.onclick = () => openLightbox(im.src));
+            if (!txt) body.classList.add('empty');
+            // ChatGPT layout: pictures/files and the mode sit above the bubble, outside it
+            if (m.attachments && m.attachments.length) body.insertAdjacentHTML('beforebegin', attachmentsHtml(m.attachments));
+            if (m.mode && MODES[m.mode]) content.insertAdjacentHTML('afterbegin', `<span class="user-mode">${ico(MODES[m.mode].icon, 13)} ${esc(t(MODES[m.mode].label))}</span>`);
+            content.querySelectorAll('.ua-img').forEach(im => im.onclick = () => openLightbox(im.src));
             enhanceCode(body);
             div.dataset.index = index;
             addUserActions(content || body.parentNode, m, index);
