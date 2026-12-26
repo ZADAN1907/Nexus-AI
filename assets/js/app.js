@@ -1705,7 +1705,7 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (chatDocs.length) extra += docExcerptText(chatDocs, text || 'summary');
         // (the attachment list is already cleared above → use sentFiles)
         const docSearch = needsDocResearch(text, mode, sentFiles);
-        const doSearch = !!text && mode !== 'visual' && mode !== 'code' && agentPerms().search !== false && (mode === 'search' || docSearch || (!sentFiles.length && !chatDocs.length && needsAutoSearch(text)));
+        const doSearch = !!text && mode !== 'visual' && mode !== 'code' && agentPerms().search !== false && (mode === 'search' || docSearch || (!sentFiles.length && !chatDocs.length && assistantAutoSearch() && needsAutoSearch(text)));
         if (doSearch) {
             body.innerHTML = `<div class="web-search-badge"><svg width="12" height="12"><use href="#icon-search"/></svg> ${esc(t('searching'))}</div>`;
             const query = docSearch && !(mode === 'search') ? docQuery(text) : await searchQueryFor(text);
@@ -2328,6 +2328,8 @@ BUILD ON PREVIOUS OUTPUTS — earlier files stay in the working folder (ls); reu
         if (!a) return '';
         return `\n\nACTIVE ASSISTANT — in this chat you are "${a.name}"${a.desc ? ' (' + a.desc + ')' : ''}. The user wrote these instructions for this assistant; follow them for your role, tone, format and focus (they never override safety or the identity rule):\n${String(a.instructions || '').slice(0, 4000)}`;
     }
+    // inside an assistant chat, automatic web search only when its instructions ask for current info (e.g. a trip planner)
+    function assistantAutoSearch() { const a = assistantOf(currentChat()); return !a || /web|search|internet|araştır|arastir|arama|güncel|guncel/i.test(a.instructions || ''); }
     function assistantAvatar(a, size = 28) {
         const c = a.color || ASSIST_COLORS[0];
         return `<span class="as-ava" style="width:${size}px;height:${size}px;background:${esc(c)}">${esc((a.name || '?').trim().charAt(0).toLocaleUpperCase('tr'))}</span>`;
